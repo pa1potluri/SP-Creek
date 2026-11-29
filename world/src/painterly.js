@@ -231,6 +231,8 @@ export const FinalShader = {
       c = cc + uFloor * pow(1.0 - cc, vec3(3.0));
       float bar = max(0.0, (1.0 - (uRes.x / 2.39) / uRes.y) * 0.5) * uLetterbox;
       if (vUv.y < bar || vUv.y > 1.0 - bar) c = vec3(0.015, 0.012, 0.01);
+      // 8-bit output steps smooth skies into bands; +-1 level triangular dither hides them (screen-fixed: stills stay still)
+      c += (hash(f + 17.3) + hash(f + 59.1) - 1.0) / 255.0;
       gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }`,
 };

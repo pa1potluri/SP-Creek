@@ -2,6 +2,10 @@
 
 SP Creek is a calm, child-safe Three.js world for children. Thank you for wanting to help! See also [JOIN.md](JOIN.md).
 
+**SP Creek is not open source.** The code, art and name are © Pavan Potluri / PKP Studio, all rights reserved (see
+[LICENSE](LICENSE)). **Ideas and bug reports are welcome in Issues. Code and art changes are by invitation only**, with a
+written agreement made first. Please don't open pull requests without one; they will be closed unread.
+
 ## Run locally
 
 From the repository folder, run `python serve_world.py 8810`, then open `http://localhost:8810`. The app uses the Three.js copies in `world/vendor/`; it has no npm install or build step. A normal static HTTP server can also serve the `world/` folder. Opening `index.html` directly as a `file:` URL is not the supported way to run ES modules.
@@ -21,7 +25,7 @@ Write down the place, what a child would see or do, why it fits the calm world, 
 
 [Good first ideas](docs/good-first-issues.md) are a good place to start. Keep unrelated ideas separate.
 
-## Send a change
+## Send a change (invited contributors only)
 
 Keep each change small and focused on one place or feature, and use the existing helpers and local libraries (no new packages, no build step). Check your change in day and night, and in each art style, then open a pull request that says what changed and how you checked it. Every change is reviewed before it is accepted.
 

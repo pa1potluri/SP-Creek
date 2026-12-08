@@ -9,8 +9,8 @@ with us.**
 | | Who | What you do |
 |---|---|---|
 | 💡 **Friend** (free) | Everyone | ⭐ star, react to the weekly updates, vote and share ideas |
-| 🎨 **Creator** (free) | Artists, musicians, storytellers, teachers | Paint a texture, draw a character, compose a calm tune, write a story for a video. You are credited by name. |
-| 🛠️ **Builder** (free) | Developers | Fix a bug or build a small feature from the Ideas list (we review everything) |
+| 🎨 **Creator** (free) | Artists, musicians, storytellers, teachers | By invitation: paint a texture, draw a character, compose a calm tune, write a story. Agreed in writing first; you are credited by name. |
+| 🛠️ **Builder** (free) | Developers | Report bugs in Issues. Code changes by invitation only, agreed in writing first. |
 | 🌱 **Supporter** | Anyone | A small monthly amount through **GitHub Sponsors** (tiers below) |
 | 🏛️ **Partner** | Schools, studios, kids' brands, educators | Work with us on content, languages or a learning version. Write to us in Discussions → Partners. |
 

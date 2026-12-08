@@ -17,8 +17,6 @@ Free to play in your browser. Nothing to install; best on a computer or tablet.
 - ⭐ Find hidden stars, meet animal friends and decorate your cottage.
 - 🧸 A calm, child-friendly world with soft colours and friendly characters.
 
-Layout v2 keeps the world in view with picture-led navigation and nearby controls.
-
 ## More games by PKP Studio
 
 - [The Last Outlaw on itch.io](https://pkp-studio.itch.io/the-last-outlaw)
@@ -30,11 +28,10 @@ For collaborations and project enquiries, [connect with Pavan Potluri on LinkedI
 
 ## Run locally
 
-```bash
-python serve_world.py 8810
-```
+- **Windows:** double-click `Play SP Creek (Windows).cmd` (needs Python).
+- **Any OS:** run `python serve_world.py 8810` and open [localhost:8810](http://localhost:8810).
 
-Open [localhost:8810](http://localhost:8810). The game uses local libraries and assets, with no build step.
+The game uses local libraries and assets, with no build step.
 
 ## How it is made
 
@@ -42,9 +39,9 @@ SP Creek is a **pilot project by one family**, made with AI helpers:
 **Claude** (lead and reviewer), **ChatGPT Codex** (builder) and **ChatGPT** (painted textures). Built with
 [Three.js](https://threejs.org). Every change is reviewed and tested before it goes in.
 
-See [CREDITS.md](CREDITS.md) for libraries and asset acknowledgements, [CONTRIBUTING.md](CONTRIBUTING.md) to contribute, and [JOIN.md](JOIN.md) to support the project.
+See [CREDITS.md](CREDITS.md) for libraries and asset acknowledgements, [CONTRIBUTING.md](CONTRIBUTING.md) to send ideas or bug reports, and [JOIN.md](JOIN.md) to support the project.
 
 ---
-**Licence:** being chosen. Until a `LICENSE` file is added, everything here (code, art, characters and the
-SP Creek name) is © Potluri family, all rights reserved. Built with [Three.js](https://threejs.org) and
+**Licence:** © Pavan Potluri / PKP Studio, all rights reserved (see [LICENSE](LICENSE)). You may play the game, but
+not copy, change or re-upload it. Built with [Three.js](https://threejs.org) and
 [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) (both MIT).

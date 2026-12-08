@@ -18,6 +18,15 @@ Free to play in your browser. Nothing to install; made for a computer (Chrome or
 - ⭐ Find hidden stars and decorate your cottage.
 - 🧸 A calm, child-friendly world with soft colours and friendly characters.
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Sunset Cove in the Paper Cut style](docs/images/style-paper.jpg) | ![Sunset Cove in the Pixel Art style](docs/images/style-pixel.jpg) |
+| Paper Cut | Pixel Art |
+| ![Sunset Cove at evening in the Anime style](docs/images/style-anime-evening.jpg) | ![The painted world map](docs/images/world-map.jpg) |
+| Anime, evening | World map |
+
 ## More games by PKP Studio
 
 - [The Last Outlaw on itch.io](https://pkp-studio.itch.io/the-last-outlaw)

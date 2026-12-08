@@ -1,6 +1,7 @@
 # Credits
 
-SP Creek is made by the Potluri family, with help from AI tools (Claude and ChatGPT) for code and painted textures.
+SP Creek is made by the Potluri family with AI helpers: Claude (lead and reviewer), ChatGPT Codex (builder)
+and ChatGPT (painted textures and plants, from our own prompts).
 
 SP Creek includes unchanged copies of these open-source libraries in `world/vendor/` (with their licence files),
 so it works offline.
@@ -10,8 +11,14 @@ so it works offline.
 | [three.js](https://github.com/mrdoob/three.js) | 0.160.0 | the 3D world | MIT |
 | [mp4-muxer](https://github.com/Vanilagy/mp4-muxer) | 5.1.3 | saving videos as MP4 | MIT |
 
-Sounds are made in code (Web Audio); sign lettering uses fonts already on the viewer's computer. No other
-third-party pictures, sounds, fonts or code are included.
+Sounds are made in code (Web Audio); sign lettering uses fonts already on the viewer's computer.
+
+Third-party 3D assets:
+
+- **Town characters and their moves** (`world/assets/cast/`): made with [Mixamo](https://www.mixamo.com) (Adobe),
+  used inside the game under Adobe's Mixamo terms. They are not offered for reuse outside SP Creek.
+- **Animals** (`world/assets/animals/`): horse, cow, donkey, deer, dog and fox by [Quaternius](https://quaternius.com),
+  CC0 (licence file in that folder).
 
 ---
 

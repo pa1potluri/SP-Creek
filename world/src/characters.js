@@ -6,7 +6,6 @@
 // Everything faces +z.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import {selectCharacterProfile,profileSkin,attachCharacterProfile} from './character-profiles.js';
 
 export const HIP = 0.95;
@@ -73,8 +72,8 @@ export const CAST = {
     hat: 'cowboy', hatColor: '#151414', band: '#7a1a22', shirt: '#f4f2ec', sleeves: 'long', vest: '#7a1a22',
     coat: '#151414', pants: '#151414', belt: '#111', buckle: '#b8b8b8', boots: '#111',
   },
-  brother: {label:'Brother',star:'brother',skin:'#e9ab82',hair:'#4a3426',eyes:'#4a3a2a',shirt:'#cfe3f0',pants:'#5d6f8a',sash:'#3f8a6b',boots:'#68452e',hat:'none'},
-  sister: {label:'Sister',star:'sister',female:true,skin:'#e9ab82',hair:'#5a3a24',eyes:'#4a3a2a',shirt:'#f6e7c8',dress:'#6a8fd1',boots:'#68452e',hat:'none'},
+  kidA: {label:'A child',kidRole:'kidA',scale:0.84,headScale:1.08,skin:'#e9b48c',hair:'#8a5a2b',hairStyle:'short',eyes:'#4a3418',shirt:'#9bcfce',pants:'#795337',boots:'#68452e',hat:'none'},
+  kidB: {label:'A child',kidRole:'kidB',scale:0.84,headScale:1.08,female:true,skin:'#e0ac85',hair:'#5a3a22',hairStyle:'bun',eyes:'#4a6a3a',shirt:'#f4d995',dress:'#bcbfe4',boots:'#68452e',hat:'none'},
   kid: {
     label: 'Kid', skin: '#e9b48c', hair: '#8a5a2b', hairStyle: 'short', eyes: '#4a3418', scale: 0.68, headScale: 1.18,
     hat: 'straw', hatColor: '#e0c07a', band: '#8a3a2a', shirt: '#d88a3a', sleeves: 'rolled',
@@ -95,7 +94,7 @@ const BANDANAS = ['#c8372d', '#2a4a7a', '#d8a030', '#3a6a3a', null, null];
 const STREET = ['cowboy', 'cowboy', 'rancher', 'rancher', 'shopkeeper', 'prospector', 'neighbour', 'townswoman', 'townswoman', 'teacher', 'singer', 'kid'];
 
 export function randomTownsfolk(role = pick(STREET)) {
-  if(role==='brother'||role==='sister')return {...CAST[role],role};
+  if(role==='kidA'||role==='kidB')return {...CAST[role],role};
   const o = { ...CAST[role], role };
   o.skin = pick(SKINS);
   o.hair = R() < 0.15 ? '#9a9a9a' : pick(HAIRS);
@@ -214,17 +213,22 @@ export function updateStarVisibility() {
   }
 }
 export function setStarsEnabled(on) { starsEnabled=!!on;updateStarVisibility(); }
+// Keep the choreography rig for existing scenes; the cast renderer supplies the visible body.
+export const townsfolkAppearances = new Set();
 export function makeCharacter(outfit = CAST.cowboy) {
   const person = buildCharacter(outfit);
-  if (outfit.star === 'brother' || outfit.star === 'sister') {
+  if (outfit.kidRole === 'kidA' || outfit.kidRole === 'kidB') {
     // Render/picking layers keep the single pause switch separate from choreography visibility caches.
-    person.g.userData.storyStar=outfit.star;starAppearances.add(new WeakRef(person.g));updateStarVisibility();
+    person.g.userData.storyKid=outfit.kidRole;starAppearances.add(new WeakRef(person.g));updateStarVisibility();
+  } else {
+    person.g.traverse(o => { if (o.isMesh) o.layers.mask = 0; });
+    person.castPose = { clip: 'idle', seated: 0 };
+    townsfolkAppearances.add(new WeakRef(person));
   }
   return person;
 }
 function buildCharacter(outfit) {
   const pipelineId=selectCharacterProfile(outfit);
-  if(outfit.star&&starSources[outfit.star]&&!pipelineId)return makeStarCharacter(outfit);
   const o = { skin: '#e9b48c', hair: '#5a3a22', eyes: '#4a2c18', shirt: '#efe2c6', pants: '#4a4038', boots: '#4a3020', belt: '#4a2e1a', buckle: GOLD, build: 1, sleeves: 'long', hat: 'none', hairStyle: 'short', ...outfit };
   const g = new THREE.Group(), rig = new Rig(), b = o.build;
   if(pipelineId)o.skin=profileSkin(pipelineId)||o.skin;
@@ -330,7 +334,7 @@ function buildCharacter(outfit) {
     g, legs, knees, arms, elbows, upper, head, eyes, skirt, apron, hat, hatRest: hat && { y: hat.position.y, rx: hat.rotation.x },
     outfit: o, amt: 0, headYaw: 0, headPitch: 0, blinkOff: R() * 5, blinkEvery: 3 + R() * 3, lookOff: R() * 20,
   };
-  if(o.star){
+  if(o.kidRole){
     g.name=o.label;g.scale.setScalar(0.84);
     p.feet=knees.map(knee=>joint(knee,0,-0.44,0));
   }
@@ -340,55 +344,11 @@ function buildCharacter(outfit) {
   return p;
 }
 
-// These original meshes/textures are shared; every appearance owns its own skeleton.
-const starSources={};
-const STAR_BONES=[['hips',null,[0,0.43,0.04]],['spine',0,[0,0.57,0.04]],['chest',1,[0,0.70,0.04]],['neck',2,[0,0.745,0.04]],['head',3,[0,0.79,0.025]],['armR',2,[-0.12,0.70,0.04]],['elbowR',5,[-0.215,0.49,0.055]],['armL',2,[0.12,0.70,0.04]],['elbowL',7,[0.215,0.49,0.055]],['legR',0,[-0.08,0.40,0.05]],['kneeR',9,[-0.09,0.20,0.065]],['footR',10,[-0.09,0.055,0.09]],['legL',0,[0.08,0.40,0.05]],['kneeL',12,[0.09,0.20,0.065]],['footL',13,[0.09,0.055,0.09]],['skirt',0,[0,0.43,0.04]],['Thick side braid',4,[0,0.83,-0.10]]];
-function starRigSpecs(role){
-  const specs=STAR_BONES.map(([name,parent,pos])=>[name,parent,[...pos]]);if(role==='sister'){
-    for(const [i,pos]of [[0,[0,0.56,0.04]],[1,[0,0.64,0.04]],[2,[0,0.72,0.04]],[3,[0,0.80,0.04]],[4,[0,0.84,0.025]],[5,[-0.12,0.73,0.035]],[6,[-0.205,0.56,0.035]],[7,[0.12,0.73,0.035]],[8,[0.205,0.56,0.035]],[9,[-0.08,0.53,0.05]],[10,[-0.09,0.29,0.065]],[12,[0.08,0.53,0.05]],[13,[0.09,0.29,0.065]],[15,[0,0.56,0.04]],[16,[0,0.83,-0.10]]])specs[i][2]=pos;
-  }return specs;
-}
-function starArmGroups(geometry,role){
-  const p=geometry.attributes.position,n=p.count,cap=role==='sister'?0.69:0.66,parent=Int32Array.from({length:n},(_,i)=>i),seen=new Map();
-  const find=i=>{while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i];}return i;},join=(a,b)=>{parent[find(a)]=find(b);};
-  for(let i=0;i<n;i++){if(p.getY(i)>cap)continue;const key=[p.getX(i),p.getY(i),p.getZ(i)].map(v=>Math.round(v*1e5)).join(',');if(seen.has(key))join(i,seen.get(key));else seen.set(key,i);}
-  const index=geometry.index;for(let i=0;i<index.count;i+=3){const tri=[index.getX(i),index.getX(i+1),index.getX(i+2)];for(let k=0;k<3;k++){const a=tri[k],b=tri[(k+1)%3];if(p.getY(a)<=cap&&p.getY(b)<=cap)join(a,b);}}
-  const roots=[-1,1].map(side=>{let best=Infinity,seed=0;for(let i=0;i<n;i++){if(p.getY(i)>cap)continue;const distance=(p.getX(i)-side*0.26)**2+(p.getY(i)-(role==='sister'?0.41:0.34))**2+(p.getZ(i)-0.055)**2;if(distance<best){best=distance;seed=i;}}return find(seed);});
-  return {cap,arm:Uint8Array.from({length:n},(_,i)=>p.getY(i)<=cap&&roots.includes(find(i))?1:0)};
-}
-function skinStarGeometry(role,geometry){
-  const groups=role==='sister'?starArmGroups(geometry,role):null;
-  const position=geometry.attributes.position,indices=new Uint16Array(position.count*4),weights=new Float32Array(position.count*4),smooth=(a,b,x)=>THREE.MathUtils.smoothstep(x,a,b);
-  for(let i=0;i<position.count;i++){
-    const x=position.getX(i),y=position.getY(i),z=position.getZ(i),ax=Math.abs(x),sister=role==='sister',influences=new Map(),add=(bone,w)=>{if(w>0)influences.set(bone,(influences.get(bone)||0)+w);};
-    const side=x<0?0:1,leg=side?12:9,knee=leg+1,foot=leg+2;
-    let armGate=smooth((sister?0.34-0.29*y:0.26-0.20*y)-0.018,(sister?0.34-0.29*y:0.26-0.20*y)+0.012,ax)*smooth(sister?0.32:0.26,sister?0.36:0.30,y)*(1-smooth(0.70,0.79,y))*(1-smooth(0.12,0.16,z));
-    if(groups&&y<groups.cap){const blend=smooth(groups.cap-0.025,groups.cap,y);armGate=groups.arm[i]*(1-blend)+armGate*blend;}
-    const body=1-armGate;
-    if(sister&&y>=0.13&&y<0.59){const skirt=1-smooth(0.53,0.59,y);add(15,body*skirt);add(0,body*(1-skirt));}
-    else if(y<0.43){const root=smooth(0.32,0.43,y),lower=1-smooth(0.16,0.25,y),toe=1-smooth(0.04,0.105,y);add(0,body*root);add(leg,body*(1-root)*(1-lower));add(knee,body*(1-root)*lower*(1-toe));add(foot,body*(1-root)*lower*toe);}
-    else {const chain=sister?[[0,0.56],[1,0.64],[2,0.72],[3,0.80],[4,0.84]]:[[0,0.43],[1,0.57],[2,0.70],[3,0.745],[4,0.79]];let j=0;while(j<chain.length-1&&y>chain[j+1][1])j++;if(j===4)add(4,body);else{const u=smooth(chain[j][1],chain[j+1][1],y);add(chain[j][0],body*(1-u));add(chain[j+1][0],body*u);}}
-    if(armGate){const arm=side?7:5,bend=1-smooth(sister?0.52:0.44,sister?0.61:0.55,y);add(arm,armGate*(1-bend));add(arm+1,armGate*bend);}
-    // The back braid follows the head and upper back; the known front braid is preserved.
-    if(sister&&y>0.56&&y<0.84&&z<-0.11&&ax<0.15){const mix=smooth(0.56,0.67,y)*(1-smooth(0.12,0.16,ax));for(const [bone,w]of influences)influences.set(bone,w*(1-mix));add(16,mix*0.7);add(2,mix*0.3);}
-    const chosen=[...influences].sort((a,b)=>b[1]-a[1]).slice(0,4),total=chosen.reduce((n,p)=>n+p[1],0)||1;chosen.forEach(([bone,w],k)=>{indices[i*4+k]=bone;weights[i*4+k]=w/total;});
-  }
-  geometry.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(indices,4));geometry.setAttribute('skinWeight',new THREE.Float32BufferAttribute(weights,4));
-}
-for(const [role,source]of Object.entries(starSources))if(source)skinStarGeometry(role,source.geometry);
-function makeStarCharacter(o){
-  const source=starSources[o.star],g=new THREE.Group(),upper=new THREE.Bone(),specs=starRigSpecs(o.star),bones=specs.map(([name])=>{const b=new THREE.Bone();b.name=name;return b;});g.name=o.label;upper.name='torsoMotion';g.add(bones[0]);bones[0].add(upper);
-  specs.forEach(([,parent,pos],i)=>{bones[i].position.fromArray(pos);if(parent!==null){bones[i].position.sub(new THREE.Vector3(...specs[parent][2]));(i===1?upper:bones[parent]).add(bones[i]);}});
-  const mesh=new THREE.SkinnedMesh(source.geometry,source.material);mesh.name=o.label+' original textured model';mesh.castShadow=mesh.receiveShadow=true;g.add(mesh);g.updateMatrixWorld(true);mesh.bind(new THREE.Skeleton([...bones,upper]));g.scale.setScalar(1.42);mesh.boundingSphere=new THREE.Sphere(new THREE.Vector3(0,0.6,0),1.05);mesh.userData.star=o.star;
-  const eyes=new THREE.Group(),arms=[bones[5],bones[7]],elbows=[bones[6],bones[8]],legs=[bones[9],bones[12]],knees=[bones[10],bones[13]],feet=[bones[11],bones[14]];for(const arm of arms)arm.userData.rest=0;
-  const person={g,upper,head:bones[4],eyes,arms,elbows,legs,knees,feet,skirt:o.star==='sister'?bones[15]:null,apron:null,hat:null,outfit:o,model:mesh,bones,amt:0,headYaw:0,headPitch:0,blinkOff:0,blinkEvery:5,lookOff:0,lookAround:0.15};live.add(new WeakRef(person));return person;
-}
-
-// Rain clothes are removable props; the supplied model and its colour map stay intact.
+// Rain clothes are removable props on the code-built children.
 export function addRainGear(p) {
   if(p.rainGear)return p.rainGear;
   const umbrella=new THREE.Group();umbrella.name='Soft rain umbrella';p.g.add(umbrella);
-  const colors=p.outfit.star==='brother'?['#9bcfce','#f4d995']:['#e7aac7','#bcbfe4'];
+  const colors=p.outfit.kidRole==='kidA'?['#9bcfce','#f4d995']:['#e7aac7','#bcbfe4'];
   for(let i=0;i<8;i++){const canopy=new THREE.Mesh(new THREE.SphereGeometry(0.58,6,8,i*Math.PI/4,Math.PI/4,0,Math.PI/2),new THREE.MeshLambertMaterial({color:colors[i%2],side:THREE.DoubleSide}));canopy.scale.y=0.45;umbrella.add(canopy);}
   const shaft=new THREE.Mesh(new THREE.CapsuleGeometry(0.012,0.8,3,6),new THREE.MeshLambertMaterial({color:'#c8bca5'}));shaft.position.y=-0.42;umbrella.add(shaft);
   const tip=new THREE.Mesh(new THREE.SphereGeometry(0.035,8,6),new THREE.MeshLambertMaterial({color:colors[0]}));tip.position.y=0.26;umbrella.add(tip);
@@ -430,6 +390,7 @@ function _hat(rig, head, o) {
 // ---------- poses and motion ----------
 // Walking: phase advances with distance, amt 0 (standing) … 1 (walking) … >1 (running).
 export function animatePerson(p, phase, amt) {
+  if (p.castPose) { p.castPose.clip = amt > .08 ? 'run' : 'idle'; p.castPose.seated = 0; }
   const s = Math.sin(phase) * amt, c = Math.cos(phase), a = Math.min(amt, 1.3);
   const stride = p.skirt ? 0.36 : 0.55; // shorter steps in a long dress
   p.amt = amt;
@@ -457,6 +418,7 @@ export function animatePerson(p, phase, amt) {
 // Sitting on a chair (knees bent, shins down) or astride a horse (wide). k (0…1) blends in
 // from standing, for sitting down and getting up.
 export function seat(p, astride = false, k = 1) {
+  if (p.castPose) { p.castPose.seated = k; p.castPose.clip = k > .5 ? 'sit' : 'idle'; p.castPose.astride = astride && k > .5; }
   p.legs.forEach((l, i) => l.rotation.set((astride ? -1.05 : -1.45) * k, 0, (i ? 1 : -1) * (astride ? 0.4 : 0.1) * k));
   if (p.knees) p.knees.forEach((n) => (n.rotation.x = 0.05 + ((astride ? 0.95 : 1.45) - 0.05) * k));
   p.arms.forEach((a) => a.rotation.set(-0.6 * k, 0, (a.userData.rest || 0) * (1 - k)));
@@ -482,11 +444,9 @@ export function stand(p) {
 const env = (k) => Math.min(1, k * 5, (1 - k) * 5); // ease in, hold, ease out
 const mix = (a, b, e) => a + (b - a) * e;
 export function gesture(p, kind, k, t) {
+  if (p.castPose && !p.castPose.seated) p.castPose.clip = kind === 'talk' ? 'talk' : kind === 'wave' ? 'wave' : p.castPose.clip;
   const [ra, la] = p.arms, [re, le] = p.elbows; // the right arm is on the −x side
   const e = env(k);
-  if(kind==='wave'&&p.model&&p.outfit.star==='sister'){
-    ra.rotation.set(-0.15*e,0,-1.3*e);re.rotation.set(-0.25*e,0,Math.sin(t*2)*0.15*e);p.headPitch=-0.04*e;return;
-  }
   if (kind === 'wave') {
     // upper arm up and out, forearm upright, the hand swinging side to side
     ra.rotation.set(mix(ra.rotation.x, -0.3, e), 0, mix(ra.rotation.z, -2.2, e));

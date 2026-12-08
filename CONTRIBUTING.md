@@ -15,7 +15,7 @@ Do not include private models, reference pictures, renders or personal informati
 ## Keep it kind and safe
 
 - Use soft colours, rounded shapes, warm lighting and gentle movement. Keep original character designs intact.
-- No weapons, fighting, alcohol, gambling, smoking, frightening imagery or jump scares. Old Hollow is mysterious and friendly; nothing chases or startles visitors.
+- No weapons, fighting, alcohol, gambling, smoking or jump scares. The only spooky corner is the dark end of Old Hollow (a few playful spooky characters); nothing chases or startles visitors.
 - Keep water barriers, rails and dry walking routes intact. Check camera views and walking routes in day and night.
 - Sound starts only through a real user action. Automated tests and screenshot tools must leave audio locked.
 
@@ -28,7 +28,3 @@ Write down the place, what a child would see or do, why it fits the calm world, 
 ## Send a change (invited contributors only)
 
 Keep each change small and focused on one place or feature, and use the existing helpers and local libraries (no new packages, no build step). Check your change in day and night, and in each art style, then open a pull request that says what changed and how you checked it. Every change is reviewed before it is accepted.
-
-## Browser checks
-
-Install Playwright for the test tools and have Google Chrome available. Set `DH_URL` to your local server URL, then run every `.js` suite through `world/tests/run-browser.cjs` (the runner requires suite names). The public tests use generic procedural children; private models and face profiles are intentionally absent.

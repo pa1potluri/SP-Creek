@@ -73,7 +73,7 @@ export class CafeInterior {
   _family(obj) { obj.userData.familyRole = 'family'; this.familyProps.push(obj); return obj; }
 
   setFamilyMode(on) {
-    this.familyMode = !!on;
+    this.familyMode = false;
     for (const obj of this.familyProps) obj.visible = true;
   }
 

@@ -33,7 +33,7 @@ function makeBed(type,m){
 }
 export function buildGarden(world){
  if(world.garden)return world.garden;
- const root=new THREE.Group();root.name='Little garden';const pad=world.registerAreaPad({...GARDEN,hx:14,hz:12,blend:4});root.position.set(GARDEN.x,pad.y,GARDEN.z);world.root.add(root);world.registerAreaPad({...GARDEN,hx:17,hz:15,blend:1,clearOnly:true});world.updateTerrain();
+ const root=new THREE.Group();root.name='A little garden for the children';const pad=world.registerAreaPad({...GARDEN,hx:14,hz:12,blend:4});root.position.set(GARDEN.x,pad.y,GARDEN.z);world.root.add(root);world.registerAreaPad({...GARDEN,hx:17,hz:15,blend:1,clearOnly:true});world.updateTerrain();
  const m=Object.fromEntries(Object.entries(colors).map(([k,c])=>[k,material(c)]));
  world.extraBuildPieces??={};for(const [type,spec]of Object.entries(GARDEN_PIECES)){world.extraBuildPieces[type]={...spec,build:g=>g.add(makeBed(type,m).root)};const b=document.createElement('button');b.dataset.build=type;b.textContent=spec.label;document.querySelector('#buildCatalogue').append(b);}
  const beds=['sunflowerBed','carrotBed','pumpkinBed','flowerBed'].map((type,i)=>{const bed=makeBed(type,m);bed.root.position.set(i%2?5:-5,0,i<2?-4:4);root.add(bed.root);return bed;});

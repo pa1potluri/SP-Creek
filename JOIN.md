@@ -35,4 +35,4 @@ online play version. We post a short summary every few months.
 
 ## Our promise to children and families
 
-No weapons, no fighting, nothing scary, no ads inside the world, no data collected from children.
+No weapons, no fighting, no jump scares (only a playful spooky corner in Old Hollow), no ads inside the world, no data collected from children.

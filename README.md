@@ -6,7 +6,7 @@
 
 ## [▶ Play now](https://pa1potluri.github.io/SP-Creek/)
 
-Free to play in your browser. Nothing to install; best on a computer or tablet.
+Free to play in your browser. Nothing to install; made for a computer (Chrome or Edge). Phones and tablets are not tested yet.
 
 ## A little valley to make your own
 
@@ -14,7 +14,8 @@ Free to play in your browser. Nothing to install; best on a computer or tablet.
 - 🔨 Build your own corner of town with houses, plants, paths and friendly props.
 - 🎨 Choose oil painting, Dreamy, Anime, Blocky, Paper Cut or Pixel Art.
 - 🌅 Enjoy day and night, seasons, gentle weather and calm ready-made videos.
-- ⭐ Find hidden stars, meet animal friends and decorate your cottage.
+- 🐴 Meet townsfolk playing in every place, horses, cows, deer and a friendly dog.
+- ⭐ Find hidden stars and decorate your cottage.
 - 🧸 A calm, child-friendly world with soft colours and friendly characters.
 
 ## More games by PKP Studio

@@ -1,4 +1,4 @@
-export const DEFAULT_FAMILY_MODE = true;
+export const DEFAULT_FAMILY_MODE = false;
 const SIGNS = {
   'SP CREEK MERCANTILE': 'GENERAL STORE', SHERIFF: 'TOWN HALL', JAIL: 'TOWN HALL', BANK: 'SWEET SHOP',
 };

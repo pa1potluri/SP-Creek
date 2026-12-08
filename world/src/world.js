@@ -6,7 +6,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as T from './textures.js';
 import { HAMLET } from './hamlet.js';
 import { familySign } from './family.js';
-import { cloudShader, waterMaterial } from './environment.js';
+import { cloudShader, waterMaterial, dreamyScatterShader, dreamyAir } from './environment.js';
 import { dressHamletHouse, dressPondShore } from './areas/pond-details.js';
 import { makeCanvasTent } from './props/canvas-tent.js';
 import { registerPlaceables } from './props/placeables.js';
@@ -92,16 +92,18 @@ export const RANCH = { x: -95, z: -55, r: 32, blend: 30 };
 export const CAMP = { x: -62, z: -172, r: 16, blend: 26 };
 const PADS = [RANCH, CAMP];
 const userPads = [];
-const padCells = new Map(), emptyPads = [], padCellSize = 32;
+const padCells = new Map(), emptyPads = [], padCellSize = 8;
 let indexedPadCount = -1;
 function rebuildPadCells() {
   padCells.clear();
   // Keep insertion order: overlapping pads blend in their original order.
   for (const p of userPads) {
-    const reach = Math.max(p.hx + p.hz + Math.max(1, p.blend || 8) * Math.SQRT2,
-      p.basin ? Math.max(p.rx, p.rz) * 1.8 : 0);
-    for (let x = Math.floor((p.x-reach)/padCellSize); x <= Math.floor((p.x+reach)/padCellSize); x++) {
-      for (let z = Math.floor((p.z-reach)/padCellSize); z <= Math.floor((p.z+reach)/padCellSize); z++) {
+    const c = Math.abs(Math.cos(p.yaw)), s = Math.abs(Math.sin(p.yaw)), blend = Math.max(1, p.blend || 8);
+    // Include the one-metre plant-clearance border as well as the terrain blend.
+    const rx = Math.max(c * (p.hx + blend) + s * (p.hz + blend), p.basin ? p.rx * 1.8 : 0);
+    const rz = Math.max(s * (p.hx + blend) + c * (p.hz + blend), p.basin ? p.rz * 1.8 : 0);
+    for (let x = Math.floor((p.x-rx)/padCellSize); x <= Math.floor((p.x+rx)/padCellSize); x++) {
+      for (let z = Math.floor((p.z-rz)/padCellSize); z <= Math.floor((p.z+rz)/padCellSize); z++) {
         const key = `${x},${z}`;
         if (!padCells.has(key)) padCells.set(key, []);
         padCells.get(key).push(p);
@@ -115,6 +117,49 @@ function nearbyPads(x, z) {
   return padCells.get(`${Math.floor(x/padCellSize)},${Math.floor(z/padCellSize)}`) || emptyPads;
 }
 const userFloors = [];
+// Drawn paths sit `lift` above the terrain (no z-fighting); characters stand on that drawn top.
+const pathCells = new Map();
+function addPathSegment(seg) {
+  const x0 = Math.floor((Math.min(seg.ax, seg.bx) - seg.hw) / 8), x1 = Math.floor((Math.max(seg.ax, seg.bx) + seg.hw) / 8);
+  const z0 = Math.floor((Math.min(seg.az, seg.bz) - seg.hw) / 8), z1 = Math.floor((Math.max(seg.az, seg.bz) + seg.hw) / 8);
+  for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+    const key = `${ix},${iz}`;
+    if (!pathCells.has(key)) pathCells.set(key, []);
+    pathCells.get(key).push(seg);
+  }
+}
+function shown(o) { for (; o; o = o.parent) if (!o.visible) return false; return true; }
+// Height of the drawn ground: walk floors, or the top of a visible path ribbon over the terrain.
+export function standHeight(x, z) {
+  const walk = walkHeight(x, z);
+  let lift = 0;
+  for (const s of pathCells.get(`${Math.floor(x / 8)},${Math.floor(z / 8)}`) || []) {
+    if (s.lift <= lift) continue;
+    const dx = s.bx - s.ax, dz = s.bz - s.az, k = Math.max(0, Math.min(1, ((x - s.ax) * dx + (z - s.az) * dz) / (dx * dx + dz * dz || 1)));
+    if (Math.hypot(x - s.ax - dx * k, z - s.az - dz * k) < s.hw && shown(s.mesh)) lift = s.lift;
+  }
+  return lift ? Math.max(walk, terrainHeight(x, z) + lift) : walk;
+}
+const floorCells = new Map();
+let indexedFloorCount = -1;
+function nearbyFloors(x, z) {
+  if (indexedFloorCount !== userFloors.length) {
+    floorCells.clear();
+    for (const f of userFloors) {
+      const rx = Math.abs(f.ax) * f.hx + Math.abs(f.bx) * f.hz + 1e-9;
+      const rz = Math.abs(f.az) * f.hx + Math.abs(f.bz) * f.hz + 1e-9;
+      for (let ix = Math.floor((f.cx-rx)/8); ix <= Math.floor((f.cx+rx)/8); ix++) {
+        for (let iz = Math.floor((f.cz-rz)/8); iz <= Math.floor((f.cz+rz)/8); iz++) {
+          const key = `${ix},${iz}`;
+          if (!floorCells.has(key)) floorCells.set(key, []);
+          floorCells.get(key).push(f);
+        }
+      }
+    }
+    indexedFloorCount = userFloors.length;
+  }
+  return floorCells.get(`${Math.floor(x/8)},${Math.floor(z/8)}`) || emptyPads;
+}
 let pondPad = null;
 export function pondRadius(x, z, p = HAMLET.pond) {
   if(p.sea)return 1+(x-coastX(z))/p.rz;
@@ -168,6 +213,7 @@ function withinPad(p, x, z, margin) {
 function hills(x, z) {
   const d = Math.hypot(x, z * 0.55);
   const f = smoothstep(45, 160, d);
+  if (f === 0) return 0; // The flat town floor needs no octave noise.
   const corridor = 1 - 0.7 * (1 - smoothstep(8, 30, Math.abs(x - roadX(z)))) * smoothstep(40, 70, z);
   return f * (fbm(x * 0.006 + 3.1, z * 0.006 - 1.7) * 60 - 10) * corridor + f * f * 8;
 }
@@ -190,7 +236,7 @@ export function terrainHeight(x, z) {
 
 // Height of whatever you stand on: the raised boardwalk in front of a shop, else the ground.
 export function walkHeight(x, z) {
-  for (const f of userFloors) {
+  for (const f of nearbyFloors(x, z)) {
     const dx = x - f.cx, dz = z - f.cz;
     if (Math.abs(dx * f.ax + dz * f.az) <= f.hx && Math.abs(dx * f.bx + dz * f.bz) <= f.hz) return f.y;
   }
@@ -306,6 +352,7 @@ export class World {
       uWaterSky:{value:new THREE.Color()},uWaterHorizon:{value:new THREE.Color()},uWaterBank:{value:new THREE.Color()},
       uWaterSun:{value:new THREE.Color()},uWaterSunDir:{value:V(1,1,0)},uWaterFoamColor:{value:new THREE.Color()},
       uWaterFoam:{value:Array.from({length:16},()=>V())},
+      uDreamyWater:{value:0},uDreamyLights:{value:Array.from({length:12},()=>new THREE.Vector4())},
     };
     this.waterShared = {map:T.waterTexture(),uniforms:this.waterUniforms};
     this.mat = {
@@ -446,7 +493,7 @@ export class World {
   }
 
   setFamilyMode(on) {
-    this.familyMode = !!on;
+    this.familyMode = false;
     for (const m of this.windowMats) if (m.userData.facadeSpec) this._familyFacade(m);
     this.setTextureSet(this.textureSet || 'oil');
   }
@@ -837,15 +884,17 @@ export class World {
   }
 
   // A flat strip draped over the terrain along a smooth path, e.g. a dirt road or a gravel bed.
-  _ribbon(points, width, mat, { lift = 0.06, alpha = null, step = 2, fitGround = false } = {}) {
+  _ribbon(points, width, mat, { lift = 0.06, alpha = null, step = 2, fitGround = false, tile = null } = {}) {
     const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => V(x, 0, z)), false, 'centripetal');
     const n = Math.max(2, Math.ceil(curve.getLength() / (fitGround ? Math.min(step, 0.25) : step)));
     // Wide two-edge strips cut through terrain crests; saved roads follow its rendered triangles.
     const across = fitGround ? Math.max(2, Math.ceil(width / 0.25)) : 1, row = across + 1;
-    const pos = [], uv = [], col = [], idx = [];
+    const pos = [], uv = [], col = [], idx = [], acr = [];
     let along = 0, prev = null;
+    const centres = [];
     for (let i = 0; i <= n; i++) {
       const p = curve.getPointAt(i / n), t = curve.getTangentAt(i / n);
+      centres.push(p);
       if (prev) along += p.distanceTo(prev);
       prev = p;
       const nx = -t.z, nz = t.x, ends = smoothstep(0, 0.04, i / n) * (1 - smoothstep(0.96, 1, i / n));
@@ -853,7 +902,9 @@ export class World {
         const side = j / across * 2 - 1;
         const x = p.x + nx * side * width / 2, z = p.z + nz * side * width / 2;
         pos.push(x, (fitGround ? this.groundY(x, z) : terrainHeight(x, z)) + lift, z);
-        uv.push(j / across, along / 14);
+        // tile: square texture tiles of that many metres (no stretching); else one tile across, 14 m along
+        if (tile) uv.push(j / across * width / tile, along / tile); else uv.push(j / across, along / 14);
+        acr.push(j / across);
         col.push(1, 1, 1, ends * (alpha ? alpha(x, z) : 1));
       }
       if (i) for (let j = 0; j < across; j++) {
@@ -865,11 +916,14 @@ export class World {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 4));
+    geo.setAttribute('across', new THREE.Float32BufferAttribute(acr, 1)); // 0..1 side to side, for edge fades
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const m = mesh(geo, mat, false, true);
     m.renderOrder = 1;
     this.root.add(m);
+    // inner 80 % only: the edges fade out, so feet there stay on the grass
+    for (let i = 1; i < centres.length; i++) addPathSegment({ ax: centres[i - 1].x, az: centres[i - 1].z, bx: centres[i].x, bz: centres[i].z, hw: width * .4, lift, mesh: m });
     return m;
   }
 
@@ -1049,6 +1103,7 @@ export class World {
   updateWaterMood(c, sunDir) {
     const u=this.waterUniforms;
     u.uWaterSky.value.copy(c.skyTop);u.uWaterHorizon.value.copy(c.skyHorizon).lerp(new THREE.Color(0x448c9c),0.45);
+    if(this.dreamy)u.uWaterHorizon.value.copy(c.skyHorizon).lerp(c.cloudLit,0.12);
     u.uWaterBank.value.copy(c.hemiGround).lerp(new THREE.Color(0x193a31),0.4).multiplyScalar(0.65);
     u.uWaterSun.value.copy(c.sunColor).multiplyScalar(c.sunIntensity * 0.35);u.uWaterSunDir.value.copy(sunDir);
     u.uWaterFoamColor.value.copy(c.hemiSky).lerp(c.sunColor,0.25).multiplyScalar(c.hemiIntensity*0.45+c.sunIntensity*0.12);
@@ -1380,7 +1435,8 @@ export class World {
       (Math.abs(x) < 8 && (walkHeight(x - 0.4, z) === 0.35 || walkHeight(x + 0.4, z) === 0.35)) || // not through a boardwalk
       (Math.abs(x) < 7 && z < -60 && z > -80) ||
       (Math.abs(x - roadX(z)) < 4.5 && z > 0) ||
-      Math.abs(z - riverZ(x)) < 11 || Math.abs(x - RAIL_X) < 4 || this._reserved(x, z, -6);
+      Math.abs(z - riverZ(x)) < 11 || Math.abs(x - RAIL_X) < 4 || this._reserved(x, z, -6) ||
+      Math.hypot(x + 21.5, z - 50) < 2.4; // town campfire ring (no tuft growing in the fire)
     for (let tries = 0; k < N && tries < 60000; tries++) {
       const x = (r() - 0.5) * 340, z = (r() - 0.5) * 340;
       if (Math.hypot(x, z) > 170 || blocked(x, z)) continue;
@@ -1435,6 +1491,10 @@ export class World {
       rocks.setMatrixAt(k++, m4.compose(p, q, s));
     }
     rocks.count = k;
+    this.dreamyRocks=rocks;
+    const scatter=shader=>dreamyScatterShader(shader,this.waterUniforms.uDreamyWater);
+    rocks.material.onBeforeCompile=shader=>{cloudShader(shader);scatter(shader);};
+    rocks.material.customProgramCacheKey=()=> 'dreamy-scatter-rocks';
     rocks.castShadow = rocks.receiveShadow = true;
     rocks.computeBoundingSphere();
     this.root.add(rocks);
@@ -1542,7 +1602,47 @@ export class World {
   // Which plants stand in the world: 'painted' (the cut-outs of the current texture set; the
   // flat set has none, so it falls back to low-poly), 'blocks' or 'lowpoly'.
   setPlants(kind, set) {
-    const painted = (kind === 'painted'||kind==='anime') && set !== 'flat' && this.foliage ? (kind==='anime'?this.foliage.anime||this.foliage.clean:this.foliage[set]) || this.foliage.oil || this.foliage.clean || null : null;
+    const previousDreamy=this.dreamy;
+    this.dreamy=kind==='dreamy';
+    dreamyAir.value.w=this.dreamy?1:0;
+    this.waterUniforms.uDreamyWater.value=this.dreamy?1:0;
+    if(this.dreamy && !this.dreamyBushes && this.dreamyLake){
+      this.dreamyBushes=[];
+      this.dreamyLake.root.traverse(o=>{
+        if(!o.isInstancedMesh || o.geometry.parameters?.radius!==0.55)return;
+        const original=o.material,material=original.clone(),lights=this.waterUniforms.uDreamyLights;
+        material.onBeforeCompile=shader=>{
+          cloudShader(shader);shader.uniforms.uBushLights=lights;
+          shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
+            '#include <common>\nuniform vec4 uBushLights[12];')
+            .replace('#include <opaque_fragment>',`
+              float rim=pow(1.0-max(dot(normal,normalize(vViewPosition)),0.0),2.0);
+              float skyFace=max(dot(normal,mat3(viewMatrix)*vec3(0.0,1.0,0.0)),0.0);
+              outgoingLight+=vec3(0.025,0.035,0.075)*(skyFace*0.65+rim*0.7);
+              for(int i=0;i<12;i++){
+                vec3 delta=uBushLights[i].xyz-vCloudWorld;
+                float facing=max(dot(normal,normalize(mat3(viewMatrix)*delta)),0.0);
+                outgoingLight+=vec3(0.18,0.08,0.028)*uBushLights[i].w*(0.25+facing)/(1.0+dot(delta,delta)*0.18);
+              }
+              #include <opaque_fragment>`);
+        };
+        material.customProgramCacheKey=()=> 'dreamy-bush-rim';
+        this.dreamyBushes.push({object:o,original,material});
+      });
+    }
+    for(const bush of this.dreamyBushes||[])bush.object.material=this.dreamy?bush.material:bush.original;
+    if(this.dreamy && !this.dreamyRockDepth){
+      this.dreamyRockDepth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+      this.dreamyRockDepth.onBeforeCompile=shader=>dreamyScatterShader(shader,this.waterUniforms.uDreamyWater);
+      this.dreamyRockDepth.defines={SP_DREAMY:1};
+    }
+    this.dreamyRocks.customDepthMaterial=this.dreamy?this.dreamyRockDepth:undefined;
+    if(previousDreamy!==this.dreamy)for(const mat of [...this.waterMats,this.mat.stone,...(this.dreamyScatterMats||[])]){
+      mat.defines??={};
+      if(this.dreamy)mat.defines.SP_DREAMY=1;else delete mat.defines.SP_DREAMY;
+      mat.needsUpdate=true;
+    }
+    const painted = (kind === 'painted'||kind==='anime'||kind==='dreamy') && set !== 'flat' && this.foliage ? (kind==='anime'?this.foliage.anime||this.foliage.clean:this.foliage[set]) || this.foliage.oil || this.foliage.clean || null : null;
     const blocks = kind === 'blocks';
     for (const g of Object.values(this.foliage || {})) g.visible = g === painted;
     for (const m of this.blocky || []) m.visible = blocks;
@@ -1554,12 +1654,14 @@ export class World {
 
   // Bend a plant with the wind: nothing at the base, most at the top.
   _sway(mat, height, amount) {
+    (this.dreamyScatterMats??=[]).push(mat);
     const u = this.foliageUniforms;
     mat.customProgramCacheKey = () => `sway-lod-${height}-${amount}`;
     mat.onBeforeCompile = (shader) => {
       cloudShader(shader);
       shader.uniforms.uTime = u.uTime;
       shader.uniforms.uWind = u.uWind;
+      dreamyScatterShader(shader,this.waterUniforms.uDreamyWater);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float uTime;\nuniform float uWind;')
         .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -1612,13 +1714,13 @@ export class World {
     P('barrel', 6.9, 15.0); P('barrel', 6.85, 14.2, 1); P('barrel', 6.9, 36.5);
     P('crate', -6.9, 42.6, 0.2); P('crate', -6.95, 41.7, 0.8); P('crate', -6.9, -4.2, 0.4);
     P('barrel', -6.9, 12.2);
-    P('trough', 3.6, -2, Math.PI / 2);
+    P('trough', 5.0, -2, Math.PI / 2); // off the riding lane (x 2.4): at 3.6 it held riders up for good
     // benches against the shop fronts, facing the street
     for (const z of [34.5, 24.5, 4.5, -8.2, -16.5]) P('bench', -7.05, z, Math.PI / 2);
     for (const z of [40.8, 24, 3, -8, -15.5]) P('bench', 7.05, z, -Math.PI / 2);
-    P('wagon', -2.8, 30, 0.15);
+    P('wagon', -5.4, 30, 0.15); // beside the riding lane (x -2.4), not on it
     P('hay', 3.8, -29, 0.3); P('hay', 3.7, -31.5, 1.2); P('hay', 27, -30, 0.5); P('hay', 30, -38, 2);
-    P('campfire', -17, 49);
+    P('campfire', -21.5, 50); // town campfire, open grass clear of the west row (cast group 'Town campfire')
     P('lantern', 3.5, -58, Math.PI);
     // camp
     P('campfire', CAMP.x, CAMP.z);
@@ -1912,7 +2014,7 @@ export class World {
       item.wrapper.visible=shown&&item.visible;item.wrapper.scale.setScalar(Math.max(0.001,pop));if(item.entry.light)item.entry.light.light.visible=shown&&item.lightVisible;
       if(age>=0&&age<0.9)for(let k=0;k<8&&count<48;k++){const a=k*2.399+i,r=0.25+age*0.9,size=(1-age/0.9)*0.055;this.buildSparkles.setMatrixAt(count++,matrix.makeScale(size,size,size).setPosition(item.pivot.x+Math.cos(a)*r,item.pivot.y+0.15+age*0.8,item.pivot.z+Math.sin(a)*r));}
     });
-    if(changed){for(const p of replay.physics){const list=this._replayList(p.key),i=list.indexOf(p.value),show=p.item.shown&&p.index>=0;if(show&&i<0)list.push(p.value);else if(!show&&i>=0)list.splice(i,1);}this.onBuildingsChanged?.();}
+    if(changed){indexedFloorCount=-1;for(const p of replay.physics){const list=this._replayList(p.key),i=list.indexOf(p.value),show=p.item.shown&&p.index>=0;if(show&&i<0)list.push(p.value);else if(!show&&i>=0)list.splice(i,1);}this.onBuildingsChanged?.();}
     this.buildSparkles.count=count;this.buildSparkles.instanceMatrix.needsUpdate=true;
   }
   buildReplayCamera(t,out) {
@@ -1922,6 +2024,7 @@ export class World {
   }
   endBuildReplay() {
     const replay=this.buildReplay;if(!replay)return;this.buildReplay=null;
+    indexedFloorCount = -1;
     // Restore exact transforms and physics without rebuilding or losing the saved layout.
     for(const item of replay.items){item.parent.add(item.obj);item.obj.position.copy(item.position);item.obj.quaternion.copy(item.rotation);item.obj.scale.copy(item.scale);item.obj.visible=item.visible;item.wrapper.removeFromParent();if(item.entry.light)item.entry.light.light.visible=item.lightVisible;}
     for(const p of replay.physics){const list=this._replayList(p.key),i=list.indexOf(p.value);if(i>=0)list.splice(i,1);}
@@ -2088,6 +2191,7 @@ export class World {
       if (e.light) { e.light.light.position.copy(e.obj.localToWorld(V(-e.spec.w * 0.26, 1.7, -7))); e.additions.flames[0].light = e.light.light; }
     }
     userPads.push(e.pad); userFloors.push(...e.additions.floors);
+    indexedFloorCount = -1;
     const doorZ = e.spec.type === 'chapel' ? 10 : ['tower', 'windmill'].includes(e.spec.type) ? e.pad.hz + 1 : 3.4;
     e.poi = e.obj.localToWorld(V(0, 0, doorZ));
     if (['tower', 'windmill'].includes(e.spec.type)) e.poi.set(e.spec.x + Math.sin(e.spec.yaw) * (e.pad.hz + 1), 0, e.spec.z + Math.cos(e.spec.yaw) * (e.pad.hz + 1));
@@ -2106,6 +2210,7 @@ export class World {
       for (const item of items) { const i = a.indexOf(item); if (i >= 0) a.splice(i, 1); }
     }
     for (const f of e.additions.floors) { const i = userFloors.indexOf(f); if (i >= 0) userFloors.splice(i, 1); }
+    indexedFloorCount = -1;
     userPads.splice(userPads.indexOf(e.pad), 1);
     this.buildings.splice(this.buildings.indexOf(e), 1);
     if (this.buildingPOIs.includes(e.poi)) this.buildingPOIs.splice(this.buildingPOIs.indexOf(e.poi), 1);
@@ -2193,6 +2298,7 @@ export class World {
   undoTerrain(){if(!terrainEdits.undo())return false;this.updateTerrain();return true;}
   resetTerrain(){if(!terrainEdits.reset())return false;this.updateTerrain();return true;}
   updateTerrain() {
+    indexedFloorCount = -1;
     // Also refresh same-count edits and railway pad reordering.
     rebuildPadCells();
     this.terrainRevision = (this.terrainRevision || 0) + 1;

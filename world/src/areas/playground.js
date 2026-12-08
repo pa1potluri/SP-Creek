@@ -55,7 +55,7 @@ export function buildPlayground(world,life){
   for(let i=0;i<128*128;i++){const grain=228+((Math.imul(i+713,1103515245)>>>16)%24);pixels.data.set([grain,grain,grain,255],i*4);}ctx.putImageData(pixels,0,0);
   const sandMap=new THREE.CanvasTexture(surface);sandMap.colorSpace=THREE.SRGBColorSpace;sandMap.wrapS=sandMap.wrapT=THREE.RepeatWrapping;sandMap.repeat.set(8,8);
   const groundMaterial=new THREE.MeshLambertMaterial({map:sandMap,color:'#e5d4ad'});groundMaterial.userData.sets={oil:sandMap,clean:sandMap};world.surfaces.add(groundMaterial);
-  const ground=new THREE.Mesh(new THREE.CylinderGeometry(13.5,13.5,0.08,64),groundMaterial);ground.scale.z=0.95;ground.position.y=0.025;ground.receiveShadow=true;root.add(ground);
+  const ground=new THREE.Mesh(new THREE.CylinderGeometry(13.5,13.5,0.04,64),groundMaterial);ground.scale.z=0.95;ground.position.y=0;/* top 2 cm up: feet stood 6.5 cm inside the old mat */ground.receiveShadow=true;root.add(ground);
   const positions={playSwing:[-6,-5],playSlide:[-5,5],playSeesaw:[5,-5],playSandbox:[6,5],playClimber:[1,0]},pieces={},safetySurfaces=[];
   for(const [i,[type,[x,z]]]of Object.entries(positions).entries()){const bounds=PLAY_PIECES[type].bounds,patch=new THREE.Mesh(new THREE.CircleGeometry(1,48),[m.cream,m.blue,m.pink,m.cream,m.green][i]);patch.rotation.x=-Math.PI/2;patch.scale.set(bounds[0]+.45,bounds[1]+.45,1);patch.position.set(x,.075,z);patch.receiveShadow=true;root.add(patch);safetySurfaces.push(patch);}
   for(const [type,[x,z]]of Object.entries(positions)){const g=makePiece(new THREE.Group(),type,m);g.position.set(x,0.08,z);root.add(g);pieces[type]=g;const b=PLAY_PIECES[type].bounds;world.colliders.rects.push(world._rectOf(g,0,0,...b));}
@@ -68,11 +68,11 @@ export function buildPlayground(world,life){
   root.add(flowers,stems,beds);
   const accessRoutes=[[[0,64],[18,64],[18,51],[24,51],[27.5,49.5],[29,48]]],accessPaths=[];
   for(const [i,points]of accessRoutes.entries()){const path=world._ribbon(points,i?1.5:2.8,world._pathMaterial(),{lift:.1,step:.5,fitGround:true});root.attach(path);accessPaths.push(path);}
-  const brother=makeCharacter(CAST.brother),sister=makeCharacter(CAST.sister),slider=makeCharacter({...CAST.kid,shirt:'#a9cfd8',pants:'#c3a78b',hat:null});pieces.playSwing.userData.swingPivot.add(brother.g);root.add(sister.g,slider.g);brother.g.position.set(0,-2.55,0);sister.g.position.set(6,-0.1,5.1);sister.g.rotation.y=-0.5;
-  const area={root,pieces,ground,safetySurfaces,accessRoutes,accessPaths,kids:[brother,sister,slider],update(t,camera){
-    const focus=camera.position.x>20&&camera.position.x<80&&camera.position.z>20&&camera.position.z<90;brother.g.visible=sister.g.visible=focus;if(focus){area.hiddenStars??=Object.values(life.stars).map(p=>({p,visible:p.g.visible}));for(const p of Object.values(life.stars))p.g.visible=false;}else if(area.hiddenStars){for(const {p,visible}of area.hiddenStars)p.g.visible=visible;area.hiddenStars=null;}
+  const kidA=makeCharacter(CAST.kidA),kidB=makeCharacter(CAST.kidB),slider=makeCharacter({...CAST.kid,shirt:'#a9cfd8',pants:'#c3a78b',hat:null});pieces.playSwing.userData.swingPivot.add(kidA.g);root.add(kidB.g,slider.g);kidA.g.position.set(0,-2.55,0);kidB.g.position.set(6,-0.1,5.1);kidB.g.rotation.y=-0.5;
+  const area={root,pieces,ground,safetySurfaces,accessRoutes,accessPaths,kids:[kidA,kidB,slider],update(t,camera){
+    const focus=camera.position.x>20&&camera.position.x<80&&camera.position.z>20&&camera.position.z<90;kidA.g.visible=kidB.g.visible=focus;if(focus){area.hiddenStars??=Object.values(life.stars).map(p=>({p,visible:p.g.visible}));for(const p of Object.values(life.stars))p.g.visible=false;}else if(area.hiddenStars){for(const {p,visible}of area.hiddenStars)p.g.visible=visible;area.hiddenStars=null;}
     for(const g of [...Object.values(pieces),...world.buildings.map(e=>e.obj)])for(const motion of g.userData.playMotion||[]){if(motion.kind==='swing')motion.pivot.rotation.x=Math.sin(t*0.65)*0.12;else motion.pivot.rotation.z=Math.sin(t*0.4)*0.07;}
-    posePlaygroundChild(brother,'swing',t);posePlaygroundChild(sister,'dig',t);
+    posePlaygroundChild(kidA,'swing',t);posePlaygroundChild(kidB,'dig',t);
     const phase=((t%32)+32)%32;let x=-5,z,y;
     if(phase<10){const u=phase/10;x=-3+Math.sin(u*Math.PI)*1.1;z=7-4*u;y=0.08;}
     else if(phase<18){const u=(phase-10)/8;x=-3-2*u;z=3+0.65*u;y=0.08+1.05*u;}

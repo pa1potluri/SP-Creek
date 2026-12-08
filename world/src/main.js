@@ -20,6 +20,8 @@ import { Seasons } from './seasons.js';
 import { buildSunsetCove } from './areas/sunset-cove.js';
 import { buildPlayground } from './areas/playground.js';
 import { buildCamping } from './areas/camping.js';
+import { buildRealAnimals } from './real-animals.js';
+import { buildPlayCast } from './play-cast.js';
 import * as T from './textures.js';
 import { Director } from './camera.js';
 import { AudioEngine } from './audio.js';
@@ -112,6 +114,28 @@ const sunsetCove=await buildSunsetCove(world,life);
 const dreamyCove=buildDreamyCove(world);
 const playground=buildPlayground(world,life);
 const camping=buildCamping(world);
+function warmMaterials(model) {
+  // Compile with the actual scene lights, fog and render-target colour space before revealing a new body.
+  const target = renderer.getRenderTarget();
+  renderer.setRenderTarget(sceneRT);
+  try {
+    const materials = renderer.compile(model, camera, scene), programs = new Set();
+    // Capture every variant, including both sides of transparent materials. Materials may be
+    // disposed by Build mode while compilation is pending; r160's material-based poll then throws.
+    for (const material of materials) for (const program of renderer.properties.get(material).programs?.values() || []) programs.add(program);
+    return new Promise(resolve => {
+      const check = () => {
+        for (const program of programs) if (!program.program || program.isReady()) programs.delete(program);
+        if (programs.size) setTimeout(check, 10);
+        else resolve();
+      };
+      setTimeout(check, 10);
+    });
+  }
+  finally { renderer.setRenderTarget(target); }
+}
+const playCast=buildPlayCast(scene, { warm: warmMaterials });
+const realAnimals=buildRealAnimals(world, { forest });
 const seasons=new Seasons(world,atmos,{forest,meadowLake});
 function setSeason(key,save=false){seasons.set(key);$('#season').value=seasons.key;if(save)LS.set('dh.season',seasons.key);}
 $('#season').onchange=()=>setSeason($('#season').value,true);
@@ -126,18 +150,14 @@ function setMarket(on,save=false){world.marketDay=!!on;world.market?.setActive(w
 $('#marketDay').onchange=()=>setMarket($('#marketDay').checked,true);
 setMarket(LS.get('dh.marketDay')??false);
 let familyMode = DEFAULT_FAMILY_MODE;
-// Saved only when the user flips the switch, so the default can still change later. (The old key
-// 'dh.familyMode' was written on every load, not chosen, so it is ignored.)
-function setFamilyMode(on, save = false) {
-  familyMode = !!on;
-  $('#familyMode').checked = familyMode;
-  world.setFamilyMode(familyMode); life.setFamilyMode(familyMode); cafe.setFamilyMode(familyMode);
-  townCenter.setFamilyMode(familyMode);
-  if (save) LS.set('dh.familyChoice', familyMode);
+// Public builds ignore legacy saved family choices.
+function setFamilyMode() {
+  familyMode = DEFAULT_FAMILY_MODE;
+  world.setFamilyMode(false); life.setFamilyMode(false); cafe.setFamilyMode(false);
+  townCenter.setFamilyMode(false);
   document.dispatchEvent(new Event('familymodechange'));
 }
-$('#familyMode').onchange = () => setFamilyMode($('#familyMode').checked, true);
-setFamilyMode(LS.get('dh.familyChoice') ?? DEFAULT_FAMILY_MODE);
+setFamilyMode();
 
 // The scene renders into its own target so the style passes can also read its depth.
 // render → tone map → brush (Kuwahara) → art style → anti-alias → finish & grade
@@ -271,7 +291,7 @@ function setSlider(attr, key, value) {
   inp.value = value;
   inp.dispatchEvent(new Event('input'));
 }
-let styleKey = 'oil';
+let styleKey = 'oil', warmedFor = '';
 $('#presetStyle').checked = LS.get('dh.followPresetStyle') === true;
 $('#presetStyle').onchange = () => LS.set('dh.followPresetStyle', $('#presetStyle').checked);
 const styleButtons = Object.entries(STYLES).map(([key, s]) => {
@@ -298,6 +318,9 @@ function applyStyle(key) {
   fin.uniforms.uWeave.value = s.weave;
   applyTextures();
   setDreamyAnime(scene,styleKey==='anime');
+  // Off-screen scenery can enter the shot much later; start its shaders with the style change.
+  // Only on a real change: r160 compile() bumps transparent double-sided material versions, so a repeat would recompile.
+  if (warmedFor !== styleKey + '/' + textureSet) { warmedFor = styleKey + '/' + textureSet; warmMaterials(scene); }
   styleButtons.forEach(([k, b]) => {b.classList.toggle('on', k === styleKey);b.setAttribute('aria-pressed',String(k===styleKey));});
   document.querySelectorAll('[data-for]').forEach((row) => row.classList.toggle('off', !row.dataset.for.split(' ').includes(styleKey)));
 }
@@ -318,7 +341,11 @@ document.querySelector('[data-paint="strength"]').addEventListener('input', (e) 
 // The kids' channel opens in the Animated-film look; a style is remembered only when the user picks
 // one (the old key 'dh.style' was written on every load and by presets, so it is ignored).
 applyStyle(LS.get('dh.styleChoice') || 'anime');
-setLife(LS.get('dh.life'));
+// Busier town (CD 2026-12-07): lift an older saved crowd once; later choices are kept.
+const savedLife = LS.get('dh.life');
+if (savedLife && !LS.get('dh.lifeBusier')) { savedLife.people = Math.max(savedLife.people ?? 0, BASE_LIFE.people); savedLife.riders = Math.max(savedLife.riders ?? 0, BASE_LIFE.riders); }
+LS.set('dh.lifeBusier', true);
+setLife(savedLife || BASE_LIFE);
 
 // ---------- camera ----------
 const shotButtons = director.shots.map((s, i) => {
@@ -991,7 +1018,7 @@ async function renderVideo({ w, h, fps, seconds, useTimeline, loop = false, soun
 }
 window.__renderVideo = renderVideo; // handy for testing from the console
 window.__life = life;
-window.__app = { clearTool:()=>setTool(null), watchState, stopWatch, watchVideo:key=>applyVideoPreset(key,{single:true}), seasons, setSeason, setWeather, setFestival, world, camera, life, cafe, townCenter, ghostTown, forest, meadowLake, dreamyLake, dreamyCove, crystalMine, hiddenStars, cottage, rewardBook, setFamilyMode, projectData, loadProject, applyStyle, timeline, director, renderClips, game, audio, listener, atmos, step: (dt) => step(dt) };
+window.__app = { playCast, realAnimals, clearTool:()=>setTool(null), watchState, stopWatch, watchVideo:key=>applyVideoPreset(key,{single:true}), seasons, setSeason, setWeather, setFestival, world, camera, life, cafe, townCenter, ghostTown, forest, meadowLake, dreamyLake, dreamyCove, crystalMine, hiddenStars, cottage, rewardBook, setFamilyMode, projectData, loadProject, applyStyle, timeline, director, renderClips, game, audio, listener, atmos, step: (dt) => step(dt) };
 
 // ---------- playable mode ----------
 let helpTimer = 0;
@@ -1132,6 +1159,8 @@ function step(dt) {
   if (camera.position.x < -280) dreamyCove.update(time, camera, atmos.cur);
   playground.update(time,camera);
   camping.update(time,camera,atmos.cur);
+  playCast.update(time,camera);
+  realAnimals.update(time,camera);
   cafe.update(motionDt, time, [game.active ? game.pos : null, camera.position], world.lanternLevel);
   tickCharacters(time);
   window.__app?.adventureFlow?.update();
@@ -1180,16 +1209,44 @@ function step(dt) {
   const focusTarget = camera.position.distanceTo(director.state.look);
   l.uFocus.value += (focusTarget - l.uFocus.value) * Math.min(1, dt * 2.5);
 
+  cullFarShadows();
+  // live loop refreshes the sun shadow every 2nd frame; tests/exports call step() directly and always refresh
+  renderer.shadowMap.needsUpdate = !liveFrame || (shadowTick++ & 1) === 0;
   renderer.setRenderTarget(sceneRT);
   renderer.render(scene, camera);
   renderer.setRenderTarget(null);
   composer.render(dt);
 }
 
+// Perf (fun-cast-polish): the sun shadow redrew ~1500 casters per frame (measured: the main cost, not the cast).
+// Plain meshes under 1 m radius more than 40 m from the camera drop their few-pixel shadow.
+renderer.shadowMap.autoUpdate = false;
+let liveFrame = false, shadowTick = 0;
+const farShadow = { list: [], tick: 0 }, _fsPos = new THREE.Vector3(), _fsScale = new THREE.Vector3();
+function cullFarShadows() {
+  const n = farShadow.tick++;
+  if (n % 300 === 0) { // rebuild: areas add meshes as they load
+    for (const e of farShadow.list) if (e.o.userData.farShadowOff) { e.o.castShadow = true; e.o.userData.farShadowOff = false; }
+    farShadow.list = [];
+    scene.traverse(o => {
+      if (!o.isMesh || o.isSkinnedMesh || o.isInstancedMesh || !o.castShadow) return;
+      const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere();
+      o.getWorldScale(_fsScale);
+      if (g.boundingSphere.radius * Math.max(_fsScale.x, _fsScale.y, _fsScale.z) < 1) farShadow.list.push({ o });
+    });
+  } else if (n % 15) return;
+  for (const e of farShadow.list) {
+    const far = e.o.getWorldPosition(_fsPos).distanceToSquared(camera.position) > 1600;
+    if (far !== !!e.o.userData.farShadowOff) { e.o.castShadow = !far; e.o.userData.farShadowOff = far; }
+  }
+}
+
 function frame() {
   requestAnimationFrame(frame);
   if (exporting) return;
+  liveFrame = true;
   step(frozen ? 0 : Math.min(clock.getDelta(), 0.1));
+  liveFrame = false;
   if (director.label !== lastLabel) { lastLabel = director.label; refreshCamera(); }
   if (recorder.active) {
     $('#rec').textContent = `● REC ${mmss(recorder.seconds)}`;

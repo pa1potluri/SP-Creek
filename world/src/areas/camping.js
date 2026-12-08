@@ -28,7 +28,7 @@ export function buildCamping(world){
  // Reuse a pooled light: changing the global light count recompiles every scene material.
  const fireSlot=world._takeLight(),fireLight=fireSlot?.light||null;if(fireLight){root.attach(fireLight);fireLight.position.set(0,1.1,0);fireLight.color.set('#ffd5a0');fireLight.distance=10;}
  const log=mesh(root,new THREE.CylinderGeometry(0.24,0.24,3,16),m.wood,0,0.27,3.6);log.rotation.z=Math.PI/2;
- const siblings=['brother','sister'].map((role,i)=>{const p=makeCharacter(CAST[role]);root.add(p.g);p.g.position.set(i?0.65:-0.65,0.51-(i?0.56:0.43)*1.42,3.6);p.g.rotation.y=Math.PI;return p;});
+ const siblings=['kidA','kidB'].map((role,i)=>{const p=makeCharacter(CAST[role]);root.add(p.g);p.g.position.set(i?0.65:-0.65,0.51-0.95*p.g.scale.y,3.6);p.g.rotation.y=Math.PI;return p;});
  const blanket=mesh(root,new THREE.PlaneGeometry(2,1.1,8,4),m.blue,0,0.58,3.18);blanket.rotation.x=-Math.PI/2;
  const grownups=[CAST.neighbour,CAST.cafeHost].map((outfit,i)=>{const p=makeCharacter(outfit);root.add(p.g);p.g.position.set(i?3.4:-3.4,0.05,1.3);p.g.rotation.y=i?-2:2;return p;});
  const perch=mesh(root,new THREE.CylinderGeometry(.22,.35,1.1,12),m.wood,11,.55,-6);world.colliders.circles.push({x:CAMPING.x+11,z:CAMPING.z-6,r:.35});const owl=new THREE.Group();owl.scale.setScalar(.6);owl.position.set(11,1.18,-6);owl.rotation.y=Math.atan2(-11,6);root.add(owl);sphere(owl,0.35,m.brown,0,0.22,0,[0.85,1,0.8]);const head=new THREE.Group();owl.add(head);sphere(head,0.28,m.brown,0,0.65,0);for(const x of [-0.12,0.12]){sphere(head,0.11,m.white,x,0.68,0.22,[1,1,0.4]);sphere(head,0.045,m.ink,x,0.68,0.265,[1,1,0.4]);}sphere(head,0.055,m.amber,0,0.57,0.27,[0.8,0.65,0.65]);for(const x of [-0.3,0.3])sphere(owl,0.18,m.brown,x,0.23,0,[0.5,1,0.65]);

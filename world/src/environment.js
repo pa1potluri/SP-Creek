@@ -1,5 +1,26 @@
 import * as THREE from 'three';
 
+// Plain vector stays shared when ShaderPass clones uniforms, unlike THREE.Color.
+export const dreamyAir = {value:{x:0.7,y:0.75,z:0.85,w:0}};
+export const dreamyCamera = {value:new THREE.Vector3()};
+export const dreamyNight = {value:{x:0,y:0}};
+
+export function dreamyScatterShader(shader, enabled) {
+  shader.uniforms.uDreamyScatter=enabled;
+  shader.uniforms.uDreamyCamera=dreamyCamera;
+  shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform float uDreamyScatter; uniform vec3 uDreamyCamera;')
+    .replace('#include <project_vertex>',`
+      // Seeded clearings preserve every plant/rock within 55 metres of the camera.
+      #if defined(USE_INSTANCING) && defined(SP_DREAMY)
+        if(uDreamyScatter>0.5){
+          vec3 site=(modelMatrix*vec4(instanceMatrix[3].xyz,1.0)).xyz;
+          float clearing=sin(site.x*0.027+0.9)*cos(site.z*0.031-0.6);
+          if(clearing>0.23 && distance(uDreamyCamera.xz,site.xz)>55.0) transformed=vec3(0.0,-10000.0,0.0);
+        }
+      #endif
+      #include <project_vertex>`);
+}
+
 const bytes = new Uint8Array(64 * 64 * 4);
 for (let i = 0; i < 64 * 64; i++) {
   let h = Math.imul(i + 731, 374761393); h = Math.imul(h ^ h >>> 13, 1274126177); h ^= h >>> 16;
@@ -62,6 +83,7 @@ export function waterMaterial(kind, shared) {
     shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 vWaterUV;').replace('#include <project_vertex>','#include <project_vertex>\nvWaterUV = uv;');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
       uniform float uWaterTime, uWaterWind, uWaterKind, uWaterDetail;
+      uniform float uDreamyWater; uniform vec4 uDreamyLights[12];
       varying vec2 vWaterUV;
       uniform vec3 uWaterSky, uWaterHorizon, uWaterBank, uWaterSun, uWaterSunDir, uWaterFoamColor;
       uniform vec3 uWaterFoam[16];
@@ -94,6 +116,28 @@ export function waterMaterial(kind, shared) {
         outgoingLight += uWaterSun * glint * 0.22 * cloudLight(vCloudWorld);
         outgoingLight = mix(outgoingLight, uWaterFoamColor, clamp(foam * 0.65, 0.0, 0.7));
         diffuseColor.a *= mix(0.92, 1.0, banks);
+        #ifdef SP_DREAMY
+        if(uDreamyWater>0.5){
+          // Broad analytic sky reflection: no new waves, noise or extra scene render.
+          vec3 mirrorRay=reflect(-eye,vec3(0.0,1.0,0.0));
+          vec3 sky=mix(uWaterHorizon,uWaterSky,smoothstep(0.0,0.75,mirrorRay.y));
+          float skyWeight=0.35+0.6*pow(1.0-max(eye.y,0.0),2.0);
+          vec3 deep=mix(uWaterSky*0.18,uWaterHorizon*0.12,0.4);
+          outgoingLight=mix(deep,sky*0.62,skyWeight);
+          vec3 sun=normalize(uWaterSunDir);
+          float alignment=dot(normalize(mirrorRay.xz),normalize(sun.xz));
+          float path=exp(-(1.0-alignment)*180.0)*exp(-abs(mirrorRay.y-sun.y)*3.0);
+          // Reuse the existing surface pattern to break the reflection into soft strokes.
+          outgoingLight+=uWaterSun*path*(0.25+0.75*reflection)*(0.35+1.1*fresnel);
+          for(int i=0;i<12;i++){
+            vec4 lamp=uDreamyLights[i];
+            vec3 toLamp=normalize(lamp.xyz-vCloudWorld);
+            float along=dot(mirrorRay.xz,toLamp.xz)/max(length(mirrorRay.xz)*length(toLamp.xz),0.001);
+            float smear=exp(-(1.0-along)*1800.0)*exp(-abs(mirrorRay.y-toLamp.y)*9.0);
+            outgoingLight+=vec3(1.0,0.55,0.23)*smear*lamp.w*0.22;
+          }
+        }
+        #endif
         #include <opaque_fragment>`);
     mat.userData.cloudLighting = true;
   };

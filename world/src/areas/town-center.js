@@ -238,8 +238,8 @@ export function buildTownCenter(world, life) {
   const glowGeometry=new THREE.BufferGeometry().setFromPoints(hanging),glow=new THREE.Points(glowGeometry,new THREE.PointsMaterial({map:world.tex.glow,color:'#ffd49a',size:1.5,transparent:true,opacity:0.15,blending:THREE.AdditiveBlending,depthWrite:false}));festivalRoot.add(cord,lanterns,caps,glow);
   const festival={root:festivalRoot,lanterns,caps,glow,hanging};
   const market=buildMarket(world),snowDay=buildSnowDay(world);
-  let familyMode=true;
-  const area={root,family,keepers,flags,square,path,homeDetails,hamletDetails,festival,market,snowDay,setFamilyMode(on){familyMode=!!on;family.visible=familyMode;},update(t){
+  let familyMode=false;
+  const area={root,family,keepers,flags,square,path,homeDetails,hamletDetails,festival,market,snowDay,setFamilyMode(on){familyMode=false;family.visible=false;},update(t){
     market.update(t);
     festivalRoot.visible=!!world.festival;paper.emissiveIntensity=0.3+world.lanternLevel*0.8;glow.material.opacity=0.04+world.lanternLevel*0.2;
     homeDetails.update(t);hamletDetails.update(t);

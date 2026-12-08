@@ -9,7 +9,7 @@ export function setupAdventureLayout(app){
  for(const [id,symbol,label]of [['layoutSound','♪','Sound'],['recBtn','🔴','Record'],['fullBtn','⛶','Full screen']])icon($('#'+id),symbol,label);
  new MutationObserver(()=>{const b=$('#layoutSound'),label=b.getAttribute('aria-pressed')==='false'?'Sound off':'Sound';if(!b.querySelector('img'))icon(b,'♪',label);}).observe($('#layoutSound'),{childList:true});
  new MutationObserver(()=>{if(!$('#recBtn').querySelector('img'))icon($('#recBtn'),'🔴',$('#recBtn').classList.contains('on')?'Stop':'Record');}).observe($('#recBtn'),{childList:true});
- const skyButton=make('',()=>{skyPanel.hidden=!skyPanel.hidden;if(!skyPanel.hidden){panel.hidden=true;$('#styleToyPopover').hidden=true;}});skyButton.id='targetSky';icon(skyButton,'☀','Sky');$('#layoutTools').prepend(skyButton);
+ const skyButton=make('',()=>{skyPanel.hidden=!skyPanel.hidden;if(!skyPanel.hidden){panel.hidden=true;$('#styleToyPopover').hidden=true;}});skyButton.id='targetSky';icon(skyButton,'☀','Day / Night');$('#layoutTools').prepend(skyButton);
  const skyPanel=document.createElement('section');skyPanel.id='targetSkyPanel';skyPanel.hidden=true;skyPanel.setAttribute('aria-label','Time and weather');const title=document.createElement('strong');title.textContent='Time & Weather';skyPanel.append(title,make('×',()=>skyPanel.hidden=true,'skyClose'));
  const choose=(id,value)=>{const e=$(id);e.value=value;e.dispatchEvent(new Event('change'));};
  const times=document.createElement('div');times.className='skyChoices';for(const [name,mood]of [['Morning','morning'],['Day','golden'],['Evening','dusk'],['Night','night']])times.append(make(name,()=>app.atmos.setPreset(mood,true)));skyPanel.append(times);

@@ -2,7 +2,7 @@
 // sun/moon light, fog, dust motes, fireflies, rain, birds, chimney/campfire smoke and embers.
 import * as THREE from 'three';
 import * as T from './textures.js';
-import { installCloudLighting, cloudUniforms } from './environment.js';
+import { installCloudLighting, cloudUniforms, dreamyAir, dreamyCamera, dreamyNight } from './environment.js';
 import { terrainHeight, walkHeight, riverZ } from './world.js';
 import { HAMLET } from './hamlet.js';
 
@@ -393,6 +393,17 @@ export class Atmosphere {
     this.hemi.groundColor.copy(c.hemiGround);
     this.hemi.intensity = c.hemiIntensity;
 
+    // Keep the original sky program untouched for every other style.
+    this.originalSkyMaterial ??= this.sky.material;
+    if(this.world.dreamy && !this.dreamySkyMaterial){
+      this.dreamySkyMaterial=this.originalSkyMaterial.clone();
+      this.dreamySkyMaterial.fragmentShader=this.dreamySkyMaterial.fragmentShader
+        .replace('pow(sd, 8.0) * 0.35 + pow(sd, 64.0) * 0.6','pow(sd, 8.0) * 0.12 + pow(sd, 64.0) * 0.24')
+        .replace('col = mix(col, uSunColor * 1.6, smoothstep(1.0 - uSunSize, 1.0 - uSunSize * 0.5, sd));',
+          'float core=exp(-(1.0-sd)/max(uSunSize*0.3,0.00001)); col += mix(uSunColor,vec3(1.0),0.8)*core*2.0;');
+    }
+    this.sky.material=this.world.dreamy?this.dreamySkyMaterial:this.originalSkyMaterial;
+    dreamyNight.value.x=this.world.dreamy?c.stars:0;
     const u = this.sky.material.uniforms;
     u.uTop.value.copy(c.skyTop);
     u.uHorizon.value.copy(c.skyHorizon);
@@ -425,13 +436,36 @@ export class Atmosphere {
     }
     this.scene.fog.near = c.fogNear * vista / m.fog;
     this.scene.fog.far = c.fogFar * vista / m.fog;
-    for (const L of this.mountains.layers) L.mesh.material.color.copy(c.mountain).lerp(c.fogColor, Math.min(1, L.haze * Math.sqrt(m.fog)));
+    if(this.world.dreamy){
+      dreamyCamera.value.copy(camera.position);
+      this.scene.fog.color.copy(c.skyHorizon);
+      const air=this.scene.fog.color.clone().lerp(c.cloudLit,0.3).convertLinearToSRGB();
+      Object.assign(dreamyAir.value,{x:air.r,y:air.g,z:air.b});
+      this.scene.fog.near=100;
+      this.scene.fog.far=420/Math.max(0.25,m.fog);
+    }
+    for (const L of this.mountains.layers) {
+      L.mesh.material.color.copy(c.mountain).lerp(c.fogColor, Math.min(1, L.haze * Math.sqrt(m.fog)));
+      // From the lake, the enclosing ridge bands project down from above the frame.
+      // Fade those distant bands into the live night sky; local terrain stays intact.
+      L.mesh.material.opacity=this.world.dreamy?1-c.stars:1;
+    }
     const smooth = (a,b,x) => { const v=THREE.MathUtils.clamp((x-a)/(b-a),0,1);return v*v*(3-2*v); };
     cloudUniforms.uCloudTime.value=time;cloudUniforms.uCloudWind.value=this.world.wind ?? 1;
     cloudUniforms.uCloudAmount.value=THREE.MathUtils.clamp(m.cloudShadows ?? 0.6,0,1)*Math.min(1,c.cloudCover*m.clouds*1.6)
       *(1-smooth(0.35,0.8,c.stars))*(1-smooth(0.35,0.75,Math.min(1,c.rain+m.rain)))*smooth(-3,10,c.sunElev);
     this.world.updateWaterMood(c,this.sunDir);
-    this.renderer.toneMappingExposure = c.exposure;
+    if(this.world.dreamy){
+      const lights=this.world.waterUniforms.uDreamyLights.value;
+      for(const light of lights)light.set(0,0,0,0);
+      const area=camera.position.x < -280 ? this.world.dreamyCove : this.world.dreamyLake;
+      // Read the absolute-time pose, including after a seek, rather than last frame's lanterns.
+      area?.update(time,camera,c);
+      let i=0;
+      if(area?.tower){const p=area.tower.localToWorld(new THREE.Vector3(0,9.7,0));lights[i++].set(p.x,p.y,p.z,1);}
+      for(const lamp of area?.lanterns||[]){if(i===lights.length)break;const p=lamp.g.position;lights[i++].set(p.x,p.y+0.3,p.z,0.25+c.lanterns*0.75);}
+    }
+    this.renderer.toneMappingExposure = c.exposure*(this.world.dreamy?0.83:1);
     this.world.lanternLevel = c.lanterns;
     this.beamMaterial.opacity=(this.key==='golden'?0.055:0)*(1-Math.min(1,c.rain+m.rain));
     this.poolMaterial.opacity=c.lanterns*0.22;

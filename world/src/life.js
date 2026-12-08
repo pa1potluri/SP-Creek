@@ -9,12 +9,14 @@ import { familySign } from './family.js';
 // tumbleweeds, swinging shop signs, a waving flag and wandering cut-outs. Everything advances
 // by dt, so it looks the same in the live view and in a frame-by-frame MP4 render.
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { terrainHeight, roadX, walkHeight, LEFT, RIGHT, RAIL_X, RANCH, CAMP, sampleTrainTrack, TRAIN_HALTS, TRAIN_SPUR_LENGTH, batchRigidParts } from './world.js';
 import * as T from './textures.js';
-import { MOMENTS, buildMomentProps } from './areas/kid-moments.js';
+import { MOMENTS, buildMomentProps } from './areas/kids-moments.js';
 import { episodeWalk } from './areas/sunset-cove.js';
-export { MOMENTS } from './areas/kid-moments.js';
+export { MOMENTS } from './areas/kids-moments.js';
 import { makeCharacter, randomTownsfolk, animatePerson, seat, gesture, CAST, HIP, addCharacterPoseLayer, pointCharacterArm, addRainGear } from './characters.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -50,10 +52,58 @@ function animalMat(hsl) {
 }
 
 // ---------- models (all face +z) ----------
-// People are the cartoon cast (characters.js): townsfolk are re-dressed copies of its roles.
+// The shared character factory keeps choreography joints and draws nearby Mixamo townsfolk.
 export { animatePerson, seat, stand } from './characters.js';
 export function makePerson(outfit = randomTownsfolk()) {
   return makeCharacter(outfit);
+}
+
+// Real horse (Quaternius Ultimate Animated Animals, CC0): the block horse shows until it has loaded.
+const HORSE_SCALE = 0.515; // its back meets the old 1.70 m saddle line
+const HORSE_HOOF_SPEED = { Walk: 2.47, Gallop: 8.49 }; // planted-hoof ground speed in model units/s, from the skinned lower legs
+let horseTemplate = null;
+const HORSE_BOUNDS = new THREE.Sphere(new THREE.Vector3(0, 2.4, .6), 4); // model units
+const horseReady = new GLTFLoader().loadAsync('./assets/animals/horse.gltf')
+  .then(g => { horseTemplate = g; }).catch(e => console.warn('Horse model not loaded', e));
+const horseWaiting = [];
+horseReady.then(() => { for (const h of horseWaiting.splice(0)) dressHorse(h); });
+function dressHorse(h) {
+  if (!horseTemplate) return;
+  const model = cloneSkinned(horseTemplate.scene), shade = h.rounded ? .78 : 1;
+  model.scale.setScalar(HORSE_SCALE * shade);
+  model.position.z = 0.18 * shade; // mid-back under the saddle and rider
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    o.castShadow = true;
+    o.boundingSphere = HORSE_BOUNDS; // fixed, roomy bounds: skinned bounds would not follow the pose
+    const name = o.material.name, color = o.material.color.clone();
+    if (name === 'Main') color.copy(h.coat.color);
+    else if (name === 'Main_Light') color.copy(h.coat.color).offsetHSL(0, -.05, .12);
+    else if (name === 'Main_Dark' || name === 'Hair') color.copy(h.coat.color).offsetHSL(0, 0, -.18);
+    o.material = new THREE.MeshLambertMaterial({ color, emissive: color, emissiveIntensity: 0.16 }); // same look as the other animals
+  });
+  const mixer = new THREE.AnimationMixer(model), actions = {};
+  for (const c of horseTemplate.animations) { actions[c.name] = mixer.clipAction(c); actions[c.name].play(); actions[c.name].enabled = false; }
+  h.g.add(model);
+  for (const o of h.old) o.visible = false;
+  h.model = { model, mixer, actions, walked: 0, last: null, clock: Math.random() * 10 };
+}
+const horseWorld = new THREE.Vector3();
+// Real horse pose: hooves step by the ground covered, so they never slide.
+function poseRealHorse(h, amt) {
+  const m = h.model;
+  h.g.getWorldPosition(horseWorld);
+  const step = m.last ? Math.hypot(horseWorld.x - m.last.x, horseWorld.z - m.last.z) : 0;
+  m.last ??= new THREE.Vector3(); m.last.copy(horseWorld);
+  const moving = amt > .05 && step > .001 && step < 2; // bigger jumps are teleports
+  if (moving) m.walked += step;
+  m.clock += 1 / 60;
+  const clip = moving ? (amt > 1.2 ? 'Gallop' : 'Walk') : h.neck.rotation.x > 1.2 ? 'Eating' : 'Idle';
+  const scale = HORSE_SCALE * (h.rounded ? .78 : 1);
+  for (const [name, a] of Object.entries(m.actions)) a.enabled = name === clip; // only the playing clip is evaluated
+  const a = m.actions[clip], d = a.getClip().duration;
+  a.time = moving ? (m.walked / (HORSE_HOOF_SPEED[clip] * scale)) % d : m.clock % d;
+  m.mixer.update(0);
 }
 
 function makeHorse(saddled, rounded=false) {
@@ -83,12 +133,11 @@ function makeHorse(saddled, rounded=false) {
     part(new THREE.BoxGeometry(0.15, 0.1, 0.17), mat([25, 15, 12]), 0, -1.04, 0, j);
     return j;
   });
-  if (saddled) {
-    part(new THREE.BoxGeometry(0.62, 0.04, 0.7), mat(pick([[0, 50, 35], [210, 40, 35], [40, 50, 45]])), 0, 1.7, 0.05, body);
-    part(new THREE.BoxGeometry(0.5, 0.12, 0.55), mat([25, 45, 25]), 0, 1.76, 0.05, body);
-  }
   batchRigidParts(g);
-  return { g, legs, neck, mane, tail, body };
+  const old = []; g.traverse(o => { if (o.isMesh) old.push(o); });
+  const h = { g, legs, neck, mane, tail, body, old, coat, rounded };
+  if (horseTemplate) dressHorse(h); else horseWaiting.push(h);
+  return h;
 }
 function makeFarmBaby(kind){
  const g=new THREE.Group(),legs=[],col=kind==='piglet'?'#e7b6af':kind==='calf'?'#c3a184':kind==='chick'?'#f2d68c':'#eee4cf',coat=new THREE.MeshLambertMaterial({color:col}),cream=new THREE.MeshLambertMaterial({color:'#f4e6cf'}),ink=new THREE.MeshLambertMaterial({color:'#514940'}),gold=new THREE.MeshLambertMaterial({color:'#dcb273'});
@@ -107,6 +156,7 @@ function makeFarmBaby(kind){
 function animateFarmBaby(p,t,amt){p.legs.forEach((leg,i)=>leg.rotation.x=Math.sin(t+(i%2)*Math.PI)*amt);p.head.rotation.y=Math.sin(t*0.18)*0.1;}
 
 export function animateHorse(h, phase, amt) {
+  if (h.model) poseRealHorse(h, amt);
   const s = Math.sin(phase) * 0.5 * amt;
   h.legs[0].rotation.x = h.legs[3].rotation.x = s;
   h.legs[1].rotation.x = h.legs[2].rotation.x = -s;
@@ -223,7 +273,7 @@ class Train {
       { ...makeCoachCar([150, 30, 28]), off: 11.4 }, { ...makeCoachCar([0, 45, 32]), off: 21.4 }, { ...makeCoachCar([150, 30, 28]), off: 31.4 },
     ];
     for (const c of this.cars) root.add(c.g);
-    this.friends=['brother','sister'].map(role=>{const p=makeCharacter(CAST[role]);root.add(p.g);p.g.visible=false;return p;});
+    this.friends=['kidA','kidB'].map(role=>{const p=makeCharacter(CAST[role]);root.add(p.g);p.g.visible=false;return p;});
     this.steam = { type: 'smoke', pos: V(), rate: 0, acc: 0, life: 4.5, s0: 0.55, s1: 3, alpha: 0.18, rise: 1.4 };
     world.emitters.push(this.steam);
     this.dir = 1;
@@ -333,7 +383,7 @@ export class Grazer {
       } else {
         const x=this.pos.x+Math.sin(this.yaw)*.8*dt,z=this.pos.z+Math.cos(this.yaw)*.8*dt;
         if(this.world?.ambientBlocked&&blockedPath(this.world.ambientBlocked,this.pos.x,this.pos.z,x,z,.85,this)){
-          this.target=null;this.timer=2;
+          this.target=null;this.timer=0.3; // try another way soon: a long wait left the ranch herd stuck in a clump
         }else{this.pos.x=x;this.pos.z=z;this.phase+=dt*3;}
       }
       animateHorse(this.h, this.phase, 0.6);
@@ -409,7 +459,7 @@ class Walker {
     this.state = 'wait';
     this.target = null;
     this.wait = R() * 5;
-    this.speed = 1.0 + R() * 0.5;
+    this.speed = 1.3 + R() * 0.5; // a lively stroll (1.0 read as slow)
     this.yaw = R() * 6.28;
     this.phase = R() * 6;
     this.walk = 0;
@@ -452,17 +502,22 @@ class Walker {
   _go(dt) {
     const dx = this.target.x - this.pos.x, dz = this.target.z - this.pos.z, d = Math.hypot(dx, dz);
     if (d < 0.35 || this.world.inPond(this.target.x,this.target.z,0.5)) return true;
+    // While stepping round someone, keep going round them for a moment: turning back to the target
+    // every frame and then dodging again flipped the body left/right (read as shaking).
+    this.detourFor = Math.max(0, (this.detourFor || 0) - dt);
     const diff = wrapAngle(Math.atan2(dx, dz) - this.yaw);
-    this.yaw += Math.sign(diff) * Math.min(Math.abs(diff), dt * 5);
+    if (!this.detourFor) this.yaw += Math.sign(diff) * Math.min(Math.abs(diff), dt * 5);
     const v = Math.min(d, this.speed * dt * (Math.abs(diff) < 1 ? 1 : 0.3));
     const nx=this.pos.x+Math.sin(this.yaw)*v,nz=this.pos.z+Math.cos(this.yaw)*v;
-    let best=(this.world.inPond(nx,nz,0.45)||this.world.ambientBlocked?.(nx,nz,this,0.38))?null:{x:nx,z:nz,yaw:this.yaw},score=Infinity;
+    const blocked = (x,z,self,r) => this.world.inPond(x,z,.45) || (this.world.ambientBlocked ? this.world.ambientBlocked(x,z,self,r) : solidAt(this.world,x,z,r));
+    let best=blockedPath(blocked,this.pos.x,this.pos.z,nx,nz,.38,this)?null:{x:nx,z:nz,yaw:this.yaw},score=Infinity;
     if(!best) for(const turn of [0.65,-0.65,1.3,-1.3,1.75,-1.75,2.2,-2.2]) {
       const yaw=this.yaw+turn,x=this.pos.x+Math.sin(yaw)*v,z=this.pos.z+Math.cos(yaw)*v;
-      if(this.world.inPond(x,z,0.45)||this.world.ambientBlocked?.(x,z,this,0.38))continue;
-      const cost=Math.hypot(this.target.x-x,this.target.z-z)+Math.abs(turn)*0.01;
-      if(cost<score){score=cost;best={x,z,yaw};}
+      if(blockedPath(blocked,this.pos.x,this.pos.z,x,z,.38,this))continue;
+      const cost=Math.hypot(this.target.x-x,this.target.z-z)+Math.abs(turn)*0.01+(this.detourSide&&Math.sign(turn)!==this.detourSide?1:0); // same side as last time
+      if(cost<score){score=cost;best={x,z,yaw,side:Math.sign(turn)};}
     }
+    if(best?.side){this.detourSide=best.side;this.detourFor=0.6;} else if(best&&!this.detourFor)this.detourSide=0;
     if(best){this.pos.x=best.x;this.pos.z=best.z;this.yaw=best.yaw;}
     else {this.state='wait';this.wait=1;this.target=null;}
     this.walk = Math.min(1, this.walk + dt * 3);
@@ -490,7 +545,7 @@ class Walker {
     }
   }
   update(dt, t) {
-    this.umbrella.visible=(this.world.rainAmount||0)>0.025;
+    this.umbrella.visible=(this.world.rainAmount||0)>0.025&&(!this.p.castPose||!!this.p.castBody?.model.visible);
     const p = this.p, s = this.state;
     this.greetCool -= dt;
     let sitK = 0, y = walkHeight(this.pos.x, this.pos.z);
@@ -578,7 +633,8 @@ class Walker {
       p.lookAround = 0;
     }
 
-    this.y += (y - this.y) * Math.min(1, dt * 12);
+    // Ground height follows the current footstep; smoothing across a boardwalk leaves feet in mid-air.
+    this.y = sitK > 0 ? y : walkHeight(this.pos.x, this.pos.z);
     p.g.position.set(this.pos.x, this.y, this.pos.z);
     p.g.rotation.y = this.yaw;
   }
@@ -611,7 +667,8 @@ class RoadTraveller {
   }
   update(dt, snap = false) {
     const next=(this.u+(this.speed*dt)/this.len)%1,candidate=this.curve.getPointAt(next);
-    if(!snap&&dt>0&&this.world.ambientBlocked){const coach=this.m.wheels.length>0,steps=Math.max(1,Math.ceil(this.speed*dt/.25));for(let i=1;i<=steps;i++){const u=(this.u+(this.speed*dt*i/steps)/this.len)%1,p=this.curve.getPointAt(u),tangent=this.curve.getTangentAt(u);for(const offset of (coach?[-3,-1.5,0,1.5,3,4.5]:[-1.1,0,1.1]))if(this.world.ambientBlocked(p.x+tangent.x*offset,p.z+tangent.z*offset,this,coach?1.1:.75))return;}}
+    if(!snap&&dt>0&&this.world.ambientBlocked){const coach=this.m.wheels.length>0,steps=Math.max(1,Math.ceil(this.speed*dt/.25));for(let i=1;i<=steps;i++){const u=(this.u+(this.speed*dt*i/steps)/this.len)%1,p=this.curve.getPointAt(u),tangent=this.curve.getTangentAt(u);for(const offset of (coach?[-3,-1.5,0,1.5,3,4.5]:[-1.1,0,1.1]))if(this.world.ambientBlocked(p.x+tangent.x*offset,p.z+tangent.z*offset,this,coach?1.1:.75)){this.stuck=(this.stuck||0)+dt;return;}}}
+    this.stuck=0;
     this.u=next;
     this.curve.getPointAt(this.u, this.p);
     this.curve.getTangentAt(this.u, this.t);
@@ -635,18 +692,18 @@ const BLADES = {
 
 let starWorld=null;
 const STAR_ROUTE=[[0,0,-26],[25,0,-44],[40,-3,-51],[55,-3,-51],[70,0,-44],[135,0,8],[145,5.8,8],[165,5.8,8],[175,0,12],[245,0,65],[335,-69,65],[365,-69,83.5],[400,-69,83.5],[430,-69,65],[520,0,65],[590,0,12],[650,0,-26],[680,0,-26]];
-export function sampleStarRoute(t,role='sister',world=starWorld) {
+export function sampleStarRoute(t,role='kidB',world=starWorld) {
   const clock=((t+(world?.starsOffset||0))%680+680)%680;
   let i=0;while(i<STAR_ROUTE.length-2&&clock>=STAR_ROUTE[i+1][0])i++;
-  const a=STAR_ROUTE[i],b=STAR_ROUTE[i+1],raw=(clock-a[0])/(b[0]-a[0]),u=Math.min(1,raw*(role==='brother'?1.35:1));
+  const a=STAR_ROUTE[i],b=STAR_ROUTE[i+1],raw=(clock-a[0])/(b[0]-a[0]),u=Math.min(1,raw*(role==='kidA'?1.35:1));
   let x=a[1]+(b[1]-a[1])*u,z=a[2]+(b[2]-a[2])*u;
   if(i===15&&world?.playground?.meetingPoint){const p=world.playground.meetingPoint;x+=(p.x-x)*Math.sin(raw*Math.PI);z+=(p.z-z)*Math.sin(raw*Math.PI);}
   const moving=(a[1]!==b[1]||a[2]!==b[2])&&u<1,yaw=moving?Math.atan2(b[1]-a[1],b[2]-a[2]):i===11?Math.PI:0;
-  x+=role==='brother'?-0.4:0.4;
+  x+=role==='kidA'?-0.4:0.4;
   return {pos:V(x,walkHeight(x,z),z),yaw,moving,clock};
 }
 export function starCameraFocus() {
-  const t=starWorld?.waterUniforms.uWaterTime.value||0,a=sampleStarRoute(t,'brother'),b=sampleStarRoute(t,'sister');
+  const t=starWorld?.waterUniforms.uWaterTime.value||0,a=sampleStarRoute(t,'kidA'),b=sampleStarRoute(t,'kidB');
   return {pos:a.pos.add(b.pos).multiplyScalar(0.5),yaw:b.yaw};
 }
 
@@ -685,16 +742,16 @@ export class Life {
     starWorld=world;
     addCharacterPoseLayer(t=>this.updateMoments(t));
     addCharacterPoseLayer(t=>this.updateBalloonRiders(t));
-    addCharacterPoseLayer(()=>{if(this.world.trainTripActive){this.trainHidden??=new Map();const friends=[...Object.values(this.stars),...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)];for(const p of friends){if(!this.trainHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.trainHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}}});
+    addCharacterPoseLayer(()=>{if(this.world.trainTripActive){this.trainHidden??=new Map();const friends=[...Object.values(this.stars),...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)];for(const p of friends){if(!this.trainHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.trainHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}}});
     addCharacterPoseLayer(t=>this.updateMarket(t));
     addCharacterPoseLayer(t=>this.updateRainy(t));
     addCharacterPoseLayer(t=>this.updateRowing(t));
     addCharacterPoseLayer(t=>this.updateGarden(t));
     addCharacterPoseLayer(t=>this.updateSnowDay(t));
     addCharacterPoseLayer(t=>this.updateMeadowOuting(t));
-    this.stars={brother:makeCharacter(CAST.brother),sister:makeCharacter(CAST.sister)};
+    this.stars={kidA:makeCharacter(CAST.kidA),kidB:makeCharacter(CAST.kidB)};
     for(const p of Object.values(this.stars))scene.add(p.g);
-    this.settings = { people: 10, riders: 2, coach: 1, train: 1, chickens: 1, tumbleweeds: 1, wind: 1, hamlet: 1 };
+    this.settings = { people: 16, riders: 5, coach: 1, train: 1, chickens: 1, tumbleweeds: 1, wind: 1, hamlet: 1 };
     this.root = new THREE.Group();
     scene.add(this.root);
     // places to stroll to (not right where a bench stands)
@@ -721,7 +778,6 @@ export class Life {
     ];
     for (const g of this.grazers) this.root.add(g.h.g);
     this._signs();
-    this._flag();
     this._chickens();
     this._tumbleweeds();
     this._camRight = V();
@@ -872,13 +928,13 @@ export class Life {
   }
 
   setFamilyMode(on) {
-    this.familyMode = !!on;
+    this.familyMode = false;
     for (const w of this.townKids || []) {
-      w.p.g.visible = !!on && this.settings.people > 0;
-      if (!on) { w.leaveSeat(); w.endChat(); w.state = 'wait'; w.wait = 1; }
+      w.p.g.visible = false;
+      { w.leaveSeat(); w.endChat(); w.state = 'wait'; w.wait = 1; }
     }
     for (const s of this.signs) {
-      s.text = familySign(s.originalText, on);
+      s.text = familySign(s.originalText, false);
       if (s.text !== s.originalText) s.familyTex ??= T.signTexture(s.text, 360, 156, s.signBg, s.signInk);
       const map = s.text !== s.originalText ? s.familyTex : s.normalTex;
       for (const m of s.pivot.children) if (m.isMesh && m.material.map) { m.material.map = map; m.material.needsUpdate = true; }
@@ -951,7 +1007,7 @@ export class Life {
     const state=meadowOutingCameraReader(),area=this.world.meadowOuting;if(!area)return;area.update(state?.kind,state?.t??time);if(!state)return;
     const {kind,t}=state,f=meadowOutingFocus(kind);
     const faceKite=(p,index)=>{const target=area.kites[index].g.getWorldPosition(V()),pos=p.g.getWorldPosition(V());p.g.rotation.y=Math.atan2(target.x-pos.x,target.z-pos.z);p.headYaw=0;p.headPitch=-.2;};
-    this.outingHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)]){if(!this.outingHidden.has(p))this.outingHidden.set(p,p.g.visible);p.g.visible=false;}
+    this.outingHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)]){if(!this.outingHidden.has(p))this.outingHidden.set(p,p.g.visible);p.g.visible=false;}
     this.outingFriends??=[CAST.teacher,CAST.rancher,CAST.kid].map(o=>{const p=makeCharacter(o);this.scene.add(p.g);return p;});
     for(const [i,p]of Object.values(this.stars).entries()){
       seat(p,false,0);animatePerson(p,t*.65,0);p.g.visible=true;p.g.rotation.set(0,kind==='kite'?0:Math.PI,0);p.g.position.copy(f).add(V((i?1:-1)*1.3,0,kind==='kite'?0:1.15));
@@ -965,7 +1021,7 @@ export class Life {
     const state=snowDayCameraReader(),area=this.world.snowDay;if(!area)return;area.setKind(state?.kind);
     if(!state)return;
     const {kind,t}=state,f=snowDayFocus(kind);
-    this.snowHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)]){if(!this.snowHidden.has(p))this.snowHidden.set(p,p.g.visible);p.g.visible=false;}
+    this.snowHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)]){if(!this.snowHidden.has(p))this.snowHidden.set(p,p.g.visible);p.g.visible=false;}
     if(!this.snowAdults){this.snowAdults=[makeCharacter(CAST.teacher),makeCharacter(CAST.rancher)];this.snowAdults.forEach(p=>this.scene.add(p.g));}
     const u=(1-Math.cos(t/20*Math.PI*2))/2,z=-3+6*u,sledY=0.05+0.42*Math.sqrt(1-z*z/25);area.sled.position.set(0,sledY,z);
     area.balls.forEach((ball,i)=>{ball.scale.setScalar(i===0?1:THREE.MathUtils.lerp(0.18,1,THREE.MathUtils.smoothstep(t,i*8,i*8+14)));});area.scarf.visible=t>=20;
@@ -981,29 +1037,29 @@ export class Life {
 
   updateGarden(time){
     const state=gardenCameraReader(),area=this.garden;if(!area)return;const t=state?.t??((time%240+240)%240);area.update(t);area.pickedCarrot.visible=!!state&&t>=190&&t<210;area.can.visible=!!state&&t>=52&&t<190;area.drops.forEach(g=>g.visible=area.can.visible);area.seeds.forEach(g=>g.visible=!!state&&t<38);if(!state)return;
-    this.gardenHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)]){if(!this.gardenHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.gardenHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}
+    this.gardenHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)]){if(!this.gardenHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.gardenHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}
     const planting=t<38,harvest=t>=190,move=THREE.MathUtils.smoothstep(t,38,52),walking=t>38&&t<52,walkK=Math.sin(move*Math.PI),baseX=GARDEN.x-5+10*move,phase=((t%8)+8)%8/8;
     Object.values(this.stars).forEach((p,i)=>{p.g.visible=true;p.g.position.set(baseX+(i?0.7:-0.7),area.pad.y,GARDEN.z-1.2);p.g.rotation.y=Math.PI-walkK*Math.PI/2;animatePerson(p,t*0.5,walking?walkK*0.7:0);p.upper.rotation.x=(planting||harvest?0.22:0.07)*(1-walkK);if(!walking)p.knees.forEach(k=>k.rotation.x=planting||harvest?0.25:0.05);p.headPitch=0.2;p.g.updateWorldMatrix(true,true);const target=V(baseX+(i?0.7:-0.7),area.pad.y+0.35+Math.sin(t*0.7+i)*0.05,GARDEN.z-2.7);if(!walking)pointCharacterArm(p,i?0:1,target,0.85);if(harvest){p.arms[i?0:1].rotation.x=-0.7-Math.sin(phase*Math.PI)*0.5;}});
-    const brother=this.stars.brother;area.root.updateWorldMatrix(true,false);area.can.position.copy(area.root.worldToLocal(brother.g.localToWorld(V(-0.28,0.7,0.28))));area.pickedCarrot.position.copy(area.root.worldToLocal(brother.g.localToWorld(V(-0.27,0.74,0.24))));area.pickedCarrot.rotation.z=Math.sin(t*0.3)*0.15;area.can.rotation.set(0,Math.PI/2,-0.25);area.drops.forEach((g,i)=>{const u=((t*0.8+i/9)%1+1)%1;g.position.copy(area.can.position);g.position.x-=0.2;g.position.z-=0.3+u*0.3;g.position.y-=u*0.65;});area.seeds.forEach((g,i)=>{const u=((t*0.3+i/8)%1+1)%1;g.position.set(-5+(i%3-1)*0.18,0.75-u*0.6,-2.1-u*0.5);});
+    const kidA=this.stars.kidA;area.root.updateWorldMatrix(true,false);area.can.position.copy(area.root.worldToLocal(kidA.g.localToWorld(V(-0.28,0.7,0.28))));area.pickedCarrot.position.copy(area.root.worldToLocal(kidA.g.localToWorld(V(-0.27,0.74,0.24))));area.pickedCarrot.rotation.z=Math.sin(t*0.3)*0.15;area.can.rotation.set(0,Math.PI/2,-0.25);area.drops.forEach((g,i)=>{const u=((t*0.8+i/9)%1+1)%1;g.position.copy(area.can.position);g.position.x-=0.2;g.position.z-=0.3+u*0.3;g.position.y-=u*0.65;});area.seeds.forEach((g,i)=>{const u=((t*0.3+i/8)%1+1)%1;g.position.set(-5+(i%3-1)*0.18,0.75-u*0.6,-2.1-u*0.5);});
   }
 
   updateRowing(time){
     const state=rowingCameraReader(),areas=[this.world.meadowBoat,this.world.sunsetCove?.rowingBoat];
-    areas.forEach((area,i)=>{if(!area)return;const active=state?.kind===(i?'cove':'lake');area.update(active?state.t:time);if(!area.riders){area.riders=[CAST.brother,CAST.sister].map((outfit,j)=>{const p=makeCharacter(outfit);area.boat.add(p.g);const jacket=new THREE.Group();jacket.name='Bright life jacket';const orange=new THREE.MeshLambertMaterial({color:j?'#f7ce58':'#f59e62',emissive:j?'#f7ce58':'#f59e62',emissiveIntensity:0.18}),cream=new THREE.MeshLambertMaterial({color:'#fff4c9'});for(const x of [-0.105,0.105]){const m=new THREE.Mesh(new THREE.CapsuleGeometry(0.09,0.16,4,10),orange);m.position.set(x,0.62,0.16);jacket.add(m);}const back=new THREE.Mesh(new THREE.SphereGeometry(1,10,8).scale(0.2,0.18,0.05),orange);back.position.set(0,0.62,-0.1);jacket.add(back);for(const y of [0.57,0.67]){const band=new THREE.Mesh(new THREE.CapsuleGeometry(0.012,0.3,3,6).rotateZ(Math.PI/2),cream);band.position.set(0,y,0.245);jacket.add(band);}p.g.add(jacket);p.lifeJacket=jacket;return p;});}
-      area.riders.forEach((p,j)=>{p.g.visible=active;if(!active)return;animatePerson(p,state.t,0);seat(p);p.g.position.set(0,0.47-(j?0.56:0.43)*1.42,j?-0.7:0.7);p.g.rotation.y=0;p.headYaw=Math.sin(state.t*0.12+j)*0.08;p.g.updateWorldMatrix(true,true);for(const side of [0,1]){const target=area.paddles[side].localToWorld(V(side? -0.25:0.25,0,0));pointCharacterArm(p,side,target,0.85);} });
+    areas.forEach((area,i)=>{if(!area)return;const active=state?.kind===(i?'cove':'lake');area.update(active?state.t:time);if(!area.riders){area.riders=[CAST.kidA,CAST.kidB].map((outfit,j)=>{const p=makeCharacter(outfit);area.boat.add(p.g);const jacket=new THREE.Group();jacket.name='Bright life jacket';const orange=new THREE.MeshLambertMaterial({color:j?'#f7ce58':'#f59e62',emissive:j?'#f7ce58':'#f59e62',emissiveIntensity:0.18}),cream=new THREE.MeshLambertMaterial({color:'#fff4c9'});for(const x of [-0.105,0.105]){const m=new THREE.Mesh(new THREE.CapsuleGeometry(0.09,0.16,4,10),orange);m.position.set(x,0.62,0.16);jacket.add(m);}const back=new THREE.Mesh(new THREE.SphereGeometry(1,10,8).scale(0.2,0.18,0.05),orange);back.position.set(0,0.62,-0.1);jacket.add(back);for(const y of [0.57,0.67]){const band=new THREE.Mesh(new THREE.CapsuleGeometry(0.012,0.3,3,6).rotateZ(Math.PI/2),cream);band.position.set(0,y,0.245);jacket.add(band);}p.g.add(jacket);p.lifeJacket=jacket;return p;});}
+      area.riders.forEach((p,j)=>{p.g.visible=active;if(!active)return;animatePerson(p,state.t,0);seat(p);p.g.position.set(0,0.47-HIP*p.g.scale.y,j?-0.7:0.7);p.g.rotation.y=0;p.headYaw=Math.sin(state.t*0.12+j)*0.08;p.g.updateWorldMatrix(true,true);for(const side of [0,1]){const target=area.paddles[side].localToWorld(V(side? -0.25:0.25,0,0));pointCharacterArm(p,side,target,0.85);} });
     });
     if(!state)return;
-    this.rowHidden??=new Map();for(const p of [...Object.values(this.stars),...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)]){if(!this.rowHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.rowHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}
+    this.rowHidden??=new Map();for(const p of [...Object.values(this.stars),...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)]){if(!this.rowHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.rowHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}
   }
 
   updateMarket(time){
     const market=this.world.market,state=marketCameraReader(),active=!!this.world.marketDay&&!gardenCameraReader()&&!rowingCameraReader()&&!rainyCameraReader()&&!momentCameraReader()&&!balloonRideState()&&!trainTripReader()&&(!!state||this.marketNear);
     if(!active){if(this.marketProps){this.marketProps.balloon.visible=this.marketProps.bun.visible=false;this.marketProps.shoppers.forEach(p=>p.g.visible=false);this.marketProps.balloon.removeFromParent();}return;}if(!market)return;
-    if(!this.marketProps){const balloon=new THREE.Group();balloon.name='Market balloon';const mat=new THREE.MeshLambertMaterial({color:'#e5b1c3',emissive:'#e5b1c3',emissiveIntensity:0.08}),top=new THREE.Mesh(new THREE.SphereGeometry(0.2,14,10),mat);top.scale.y=1.25;top.position.y=1.95;balloon.add(top);const string=new THREE.Mesh(new THREE.CylinderGeometry(0.006,0.006,1,5),new THREE.MeshLambertMaterial({color:'#e5dbc4'}));string.position.y=1.2;balloon.add(string);balloon.position.x=-0.35;this.stars.brother.g.add(balloon);const bun=new THREE.Mesh(new THREE.CapsuleGeometry(0.12,0.12,4,12),new THREE.MeshLambertMaterial({color:'#d9b57c'}));bun.rotation.z=Math.PI/2;this.world.root.add(bun);const shoppers=Array.from({length:6},(_,i)=>{const p=makeCharacter(randomTownsfolk(i%2?'townswoman':'shopkeeper'));market.root.add(p.g);return p;});this.marketProps={balloon,bun,shoppers};}
+    if(!this.marketProps){const balloon=new THREE.Group();balloon.name='A child market balloon';const mat=new THREE.MeshLambertMaterial({color:'#e5b1c3',emissive:'#e5b1c3',emissiveIntensity:0.08}),top=new THREE.Mesh(new THREE.SphereGeometry(0.2,14,10),mat);top.scale.y=1.25;top.position.y=1.95;balloon.add(top);const string=new THREE.Mesh(new THREE.CylinderGeometry(0.006,0.006,1,5),new THREE.MeshLambertMaterial({color:'#e5dbc4'}));string.position.y=1.2;balloon.add(string);balloon.position.x=-0.35;this.stars.kidA.g.add(balloon);const bun=new THREE.Mesh(new THREE.CapsuleGeometry(0.12,0.12,4,12),new THREE.MeshLambertMaterial({color:'#d9b57c'}));bun.rotation.z=Math.PI/2;this.world.root.add(bun);const shoppers=Array.from({length:6},(_,i)=>{const p=makeCharacter(randomTownsfolk(i%2?'townswoman':'shopkeeper'));market.root.add(p.g);return p;});this.marketProps={balloon,bun,shoppers};}
     const props=this.marketProps,t=state?.t??time,kind=state?.kind||'wide',focus=marketFocus(kind),phase=(Math.sin(t*0.025)+1)/2;
     props.shoppers.forEach((p,i)=>{const stall=market.stalls[i%5].root.position,x=stall.x+(i>=5?2.7:-2.7)+Math.sin(t*.08+i)*.35,z=stall.z+2.2+Math.cos(t*.06+i)*.35;p.g.visible=true;p.g.position.set(x,walkHeight(x,z),z);p.g.rotation.y=0.5+Math.sin(t*0.04+i)*0.4;animatePerson(p,t*0.7+i,0.12);gesture(p,i%2?'talk':'listen',((t+i*2)%20)/20,t);});
     for(const [i,p]of Object.values(this.stars).entries()){p.g.visible=true;p.g.position.copy(focus);if(kind==='wide'){p.g.position.set(0.9-2.4*phase,walkHeight(0.9-2.4*phase,-27+4*phase),-27+4*phase);p.g.position.z+=(i?0.5:-0.5);}else if(kind==='balloon')p.g.position.z+=(i?0.65:-0.65);else p.g.position.x+=(i?0.55:-0.55);p.g.rotation.y=kind==='bun'?(i?-Math.PI/2:Math.PI/2):kind==='balloon'?Math.PI/2:-0.54;animatePerson(p,t*0.8+i,kind==='wide'?0.25:0);if(kind==='balloon')gesture(p,'wave',0.3+Math.sin(t*0.3)*0.1,t*0.4);}
-    if(props.balloon.parent!==this.stars.brother.g)this.stars.brother.g.add(props.balloon);props.balloon.visible=true;props.balloon.rotation.z=Math.sin(t*0.35)*0.035;props.bun.visible=kind==='bun';props.bun.position.copy(focus);props.bun.position.y+=0.95;
+    if(props.balloon.parent!==this.stars.kidA.g)this.stars.kidA.g.add(props.balloon);props.balloon.visible=true;props.balloon.rotation.z=Math.sin(t*0.35)*0.035;props.bun.visible=kind==='bun';props.bun.position.copy(focus);props.bun.position.y+=0.95;
     if(kind==='bun')for(const [i,p]of Object.values(this.stars).entries()){p.g.updateWorldMatrix(true,true);pointCharacterArm(p,i?0:1,props.bun.position,0.8);p.headPitch=0.12;}
   }
 
@@ -1023,7 +1079,7 @@ export class Life {
   updateRainy(time){
     const state=rainyCameraReader(),r=this.rainy;if(!state){if(r){r.root.visible=r.window.visible=false;r.gear.forEach(g=>g.setVisible(false));}return;}
     const area=this.rainy??=this._buildRainy(),t=state.t,kind=state.kind,focus=rainyFocus(kind);this.world.rainy=area;area.root.visible=kind==='puddles';area.window.visible=kind==='window';if(kind==='window'&&area.rain)area.rain.visible=false;area.glass.material.color.set('#b9d0d4').lerp(new THREE.Color('#748ea9'),this.world.lanternLevel*0.6);if(kind==='rainbow'&&area.rainbow)area.rainbow.position.y=Math.max(area.rainbow.position.y,terrainHeight(area.rainbow.position.x,area.rainbow.position.z)+8);
-    this.rainHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)]){if(!this.rainHidden.has(p))this.rainHidden.set(p,p.g.visible);p.g.visible=false;}
+    this.rainHidden??=new Map();for(const p of [...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)]){if(!this.rainHidden.has(p))this.rainHidden.set(p,p.g.visible);p.g.visible=false;}
     Object.values(this.stars).forEach((p,i)=>{const side=(i?1:-1)*0.65,phase=((t+i*1.8)%6+6)%6,jump=kind==='puddles'&&phase<1.2?Math.sin(phase/1.2*Math.PI)*0.16:0;p.g.visible=true;p.g.position.copy(focus.pos);const yaw=kind==='puddles'?0:focus.yaw;p.g.position.x+=Math.cos(yaw)*side;p.g.position.z-=Math.sin(yaw)*side;p.g.position.y+=jump;p.g.rotation.y=kind==='puddles'?0:focus.yaw;animatePerson(p,t*1.4,0);const gear=area.gear[i];gear.setVisible(true,kind==='puddles');gear.umbrella.position.set((i?1:-1)*0.45,1.52,0);gear.umbrella.rotation.z=Math.sin(t*0.4+i)*0.02;
       if(kind==='puddles'){p.knees.forEach(k=>k.rotation.x=jump*1.4);p.g.updateWorldMatrix(true,true);pointCharacterArm(p,i?1:0,p.g.localToWorld(V((i?1:-1)*0.45,0.95,0)),0.85);}
       if(kind==='rainbow'){const band=area.rainbow;if(band){const target=band.position.clone();target.y+=18;p.g.updateWorldMatrix(true,true);pointCharacterArm(p,i?0:1,target,0.85);p.headPitch=-0.15;}}
@@ -1044,33 +1100,33 @@ export class Life {
   updateBalloonRiders(t){
     const ride=balloonRideState(),basket=this.world.balloonRide?.balloon;
     if(!basket)return;
-    if(!this.balloonRiders){this.balloonRiders=['brother','sister'].map(role=>{const p=makeCharacter(CAST[role]);basket.add(p.g);return p;});}
+    if(!this.balloonRiders){this.balloonRiders=['kidA','kidB'].map(role=>{const p=makeCharacter(CAST[role]);basket.add(p.g);return p;});}
     this.balloonRiders.forEach((p,i)=>{p.g.visible=!!ride;if(!ride)return;p.g.position.set(i?-0.37:0.37,0.18,0);p.g.rotation.set(0,0,0);animatePerson(p,t*0.6,0);gesture(p,'wave',0.35+Math.sin(t*0.25+i)*0.15,t*0.6+i);});
-    if(ride){this.balloonHidden??=new Map();const friends=[...Object.values(this.stars),...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.star)];for(const p of friends){if(!this.balloonHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.balloonHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}}else if(this.balloonHidden){this._restoreSceneStars(this.balloonHidden);this.balloonHidden=null;}
+    if(ride){this.balloonHidden??=new Map();const friends=[...Object.values(this.stars),...Object.values(this.world.sunsetCove?.siblings||{}),...(this.world.playground?.kids||[]).filter(p=>p.outfit.kidRole)];for(const p of friends){if(!this.balloonHidden.has(p)){const park=this.world.playground?.hiddenStars?.find(e=>e.p===p);this.balloonHidden.set(p,park?park.visible:p.g.visible);}p.g.visible=false;}}else if(this.balloonHidden){this._restoreSceneStars(this.balloonHidden);this.balloonHidden=null;}
   }
 
   updateMoments(t){
     const w=this.world,props=w.momentProps??=buildMomentProps(w),kind=momentCameraReader();w.activeMoment=kind||null;props.update(t,kind);
     if(!kind){if(this.momentHidden){for(const [p,visible]of this.momentHidden)p.g.visible=visible;this.momentHidden=null;}return;}
-    this.momentHidden??=new Map();for(const p of Object.values(w.sunsetCove?.siblings||{})){if(!this.momentHidden.has(p))this.momentHidden.set(p,p.g.visible);p.g.visible=false;}for(const p of w.playground?.kids||[])if(p.outfit.star)p.g.visible=false;
-    const focus=momentFocus(kind,t),pair=Object.entries(this.stars);for(const [role,p]of pair){const side=role==='brother'?-0.4:0.4;p.g.visible=true;p.g.position.copy(focus.pos);p.g.position.x+=Math.cos(focus.yaw)*side;p.g.position.z-=Math.sin(focus.yaw)*side;p.g.rotation.y=focus.yaw;animatePerson(p,t*(role==='brother'?6:4.8),kind==='handWalk'?0.55:0);}
-    const brother=this.stars.brother,sister=this.stars.sister;
-    if(kind==='bench'){for(const [role,p]of pair){seat(p,false,1);p.g.position.y=focus.pos.y+0.45-(role==='brother'?0.43:0.56)*1.42;p.headYaw=Math.sin(t*0.18)*0.08;}}
-    else if(kind==='handWalk'){brother.arms[1].rotation.z=0.35;sister.arms[0].rotation.z=-0.35;}
-    else if(kind==='castle'){for(const [role,p]of pair){p.g.position.x=focus.pos.x+(role==='brother'?-1.1:1.1);p.g.position.z=focus.pos.z-0.85;p.g.position.y-=0.12;p.g.rotation.y=role==='brother'?0.55:-0.55;p.upper.rotation.x=0.3;for(const arm of p.arms)arm.rotation.x=-0.8+Math.sin(t*0.65)*0.12;for(const knee of p.knees)knee.rotation.x=0.8;}}
-    else if(kind==='ducks'){for(const [role,p]of pair){p.arms[role==='brother'?1:0].rotation.x=-0.65+Math.sin(t*0.8)*0.15;p.elbows[role==='brother'?1:0].rotation.x=-0.5;p.headPitch=0.12;}}
-    else if(kind==='wave'){gesture(brother,'wave',0.5+Math.sin(t*0.16)*0.25,t);gesture(sister,'wave',0.5+Math.sin(t*0.13)*0.25,t);}
-    else if(kind==='balloon'){pointCharacterArm(brother,1,V(202,walkHeight(202,-145)+13,-145),0.8+Math.sin(t*0.3)*0.05);sister.headYaw=0.3;sister.headPitch=-0.15;}
-    else if(kind==='collar'){brother.g.rotation.y=Math.PI/2;sister.g.rotation.y=-Math.PI/2;sister.upper.rotation.x=0.2;brother.headPitch=0.08;sister.arms[0].rotation.set(-1.1+Math.sin(t*0.35)*0.025,0,-0.25);sister.elbows[0].rotation.set(-0.5,0,0);sister.headPitch=0.1;}
+    this.momentHidden??=new Map();for(const p of Object.values(w.sunsetCove?.siblings||{})){if(!this.momentHidden.has(p))this.momentHidden.set(p,p.g.visible);p.g.visible=false;}for(const p of w.playground?.kids||[])if(p.outfit.kidRole)p.g.visible=false;
+    const focus=momentFocus(kind,t),pair=Object.entries(this.stars);for(const [role,p]of pair){const side=role==='kidA'?-0.4:0.4;p.g.visible=true;p.g.position.copy(focus.pos);p.g.position.x+=Math.cos(focus.yaw)*side;p.g.position.z-=Math.sin(focus.yaw)*side;p.g.rotation.y=focus.yaw;animatePerson(p,t*(role==='kidA'?6:4.8),kind==='handWalk'?0.55:0);}
+    const kidA=this.stars.kidA,kidB=this.stars.kidB;
+    if(kind==='bench'){for(const [role,p]of pair){seat(p,false,1);p.g.position.y=focus.pos.y+0.45-HIP*p.g.scale.y;p.headYaw=Math.sin(t*0.18)*0.08;}}
+    else if(kind==='handWalk'){kidA.arms[1].rotation.z=0.35;kidB.arms[0].rotation.z=-0.35;}
+    else if(kind==='castle'){for(const [role,p]of pair){p.g.position.x=focus.pos.x+(role==='kidA'?-1.1:1.1);p.g.position.z=focus.pos.z-0.85;p.g.position.y-=0.12;p.g.rotation.y=role==='kidA'?0.55:-0.55;p.upper.rotation.x=0.3;for(const arm of p.arms)arm.rotation.x=-0.8+Math.sin(t*0.65)*0.12;for(const knee of p.knees)knee.rotation.x=0.8;}}
+    else if(kind==='ducks'){for(const [role,p]of pair){p.arms[role==='kidA'?1:0].rotation.x=-0.65+Math.sin(t*0.8)*0.15;p.elbows[role==='kidA'?1:0].rotation.x=-0.5;p.headPitch=0.12;}}
+    else if(kind==='wave'){gesture(kidA,'wave',0.5+Math.sin(t*0.16)*0.25,t);gesture(kidB,'wave',0.5+Math.sin(t*0.13)*0.25,t);}
+    else if(kind==='balloon'){pointCharacterArm(kidA,1,V(202,walkHeight(202,-145)+13,-145),0.8+Math.sin(t*0.3)*0.05);kidB.headYaw=0.3;kidB.headPitch=-0.15;}
+    else if(kind==='collar'){kidA.g.rotation.y=Math.PI/2;kidB.g.rotation.y=-Math.PI/2;kidB.upper.rotation.x=0.2;kidA.headPitch=0.08;kidB.arms[0].rotation.set(-1.1+Math.sin(t*0.35)*0.025,0,-0.25);kidB.elbows[0].rotation.set(-0.5,0,0);kidB.headPitch=0.1;}
     w.activeMoment=kind;
   }
 
   updateStars(t) {
     for(const [role,p]of Object.entries(this.stars)){
-      const state=sampleStarRoute(t,role,this.world),clock=t+(this.world.starsOffset||0),brother=role==='brother';
+      const state=sampleStarRoute(t,role,this.world),clock=t+(this.world.starsOffset||0),kidA=role==='kidA';
       p.g.position.copy(state.pos);p.g.rotation.y=state.yaw;
-      animatePerson(p,clock*(brother?8:4.8),state.moving?(brother?1.1:0.55):0);
-      if(brother){
+      animatePerson(p,clock*(kidA?8:4.8),state.moving?(kidA?1.1:0.55):0);
+      if(kidA){
         p.g.position.y+=state.moving?Math.max(0,Math.sin(clock*8))*0.045:Math.pow(Math.max(0,Math.sin(clock*0.5)),10)*0.06;
         if(!state.moving){const phase=(clock%12)/12;gesture(p,'wave',phase,clock*0.55);}
       }else{
@@ -1079,7 +1135,7 @@ export class Life {
       }
     }
     for(const [i,w]of this.walkers.entries()){
-      if(Math.hypot(w.pos.x-this.stars.sister.g.position.x,w.pos.z-this.stars.sister.g.position.z)<5){const phase=((t+i*0.7)%18)/18;if(phase<0.2)gesture(w.p,'wave',phase/0.2,t*0.55);}
+      if(Math.hypot(w.pos.x-this.stars.kidB.g.position.x,w.pos.z-this.stars.kidB.g.position.z)<5){const phase=((t+i*0.7)%18)/18;if(phase<0.2)gesture(w.p,'wave',phase/0.2,t*0.55);}
     }
   }
 
@@ -1110,17 +1166,26 @@ export class Life {
     ].map(p=>({owner:p,p}))],point=V();
     const visible=g=>{for(let o=g;o;o=o.parent)if(!o.visible)return false;return !!g.parent;};
     this.world.ambientBlocked=(x,z,self,r)=>{
-      if(solidAt(this.world,x,z,r))return true;
-      const y=terrainHeight(x,z);
+      if(!self?.curve&&solidAt(this.world,x,z,r))return true; // riders and the coach keep to their road: props beside it never stop them
+      const y=terrainHeight(x,z),stuck=self?.stuck||0; // a rider/coach held up 3 s stops waiting for other riders and horses (two met head-on and waited forever); people always step aside instead
       for(const {owner,p}of people){if(owner===self||!visible(p.g))continue;p.g.updateWorldMatrix(true,false);p.g.getWorldPosition(point);if(Math.abs(point.y-y)<2&&Math.hypot(x-point.x,z-point.z)<r+.45)return true;}
-      for(const traveller of [...this.riders,...(this.coach?[this.coach]:[])]){
+      if(stuck<3)for(const traveller of [...this.riders,...(this.coach?[this.coach]:[])]){
         if(traveller===self||!visible(traveller.m.g))continue;const coach=traveller.m.wheels.length>0;
         for(const offset of (coach?[-3,-1.5,0,1.5,3,4.5]:[-1.1,0,1.1]))if(Math.hypot(x-traveller.p.x-Math.sin(traveller.yaw)*offset,z-traveller.p.z-Math.cos(traveller.yaw)*offset)<r+(coach?1.1:.75))return true;
       }
-      for(const grazer of this.grazers){if(grazer===self||grazer.ridden||!visible(grazer.h.g))continue;if(Math.abs(grazer.h.g.position.y-y)<2&&Math.hypot(x-grazer.pos.x,z-grazer.pos.z)<r+.85)return true;}
+      if(stuck<3)for(const grazer of this.grazers){if(grazer===self||grazer.ridden||!visible(grazer.h.g))continue;if(self?.pos&&Math.hypot(self.pos.x-grazer.pos.x,self.pos.z-grazer.pos.z)<r+.85)continue; // already touching: let them walk apart (the ranch herd stood locked together)
+        if(Math.abs(grazer.h.g.position.y-y)<2&&Math.hypot(x-grazer.pos.x,z-grazer.pos.z)<r+.85)return true;}
       return false;
     };
     this._socialise(dt, t);
+    // Nobody stands on the riding road: the spots people stroll to are off it, and anyone who stops
+    // or starts chatting on it just moves on to the next spot (no rushing; riders wait a moment).
+    if(!this.roadCells){this.roadCells=new Set();for(const tr of [...this.riders,...(this.coach?[this.coach]:[])])for(let i=0;i<4000;i++){const q=tr.curve.getPointAt(i/4000);this.roadCells.add(Math.floor(q.x/1.5)+','+Math.floor(q.z/1.5));}}
+    const onRoad=(x,z)=>{for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++)if(this.roadCells.has((Math.floor(x/1.5)+i)+','+(Math.floor(z/1.5)+j)))return true;return false;};
+    for(const w of walkers){
+      if(!w.offRoad){w.offRoad=true;const off=w.pois.filter(q=>q.seat||!onRoad(q.x,q.z));if(off.length&&off.length<w.pois.length)w.pois=off;}
+      if((w.state==='wait'&&w.wait>0.2||w.state==='chat')&&onRoad(w.pos.x,w.pos.z)){w.endChat?.();w.state='wait';w.wait=0;}
+    }
     for (const w of this.walkers) w.update(dt, t);
     this.updateStars(t);
     for (const w of this.townKids || []) {
@@ -1134,9 +1199,16 @@ export class Life {
     if (this.train) this.train.update(dt);
     if (this.ponyFarm && this.world.areaAnimationVisible(camera,-180,this.ponyFarm.y+5,-80,70)) this.ponyFarm.update(t,camera);
     for (const g of this.grazers) {g.world=this.world;g.update(dt, t);}
+    // Keep loose horses a body length apart (CD: the ranch herd stood bunched into one another).
+    for (const a of this.grazers) for (const b of this.grazers) {
+      if (a === b || a.ridden || b.ridden || a.tethered) continue;
+      const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z, d = Math.hypot(dx, dz) || 1e-3;
+      if (d < 2.6) { const k = Math.min(1, dt * 1.5) * (2.6 - d) / d; a.pos.x += dx * k; a.pos.z += dz * k; a.h.g.position.x = a.pos.x; a.h.g.position.z = a.pos.z; }
+    }
 
     for (const s of this.signs) s.pivot.rotation.z = (Math.sin(t * 1.4 + s.ph) * 0.1 + Math.sin(t * 2.3 + s.ph) * 0.04) * wind;
 
+    if (this.flag) {
     const pos = this.flag.mesh.geometry.attributes.position, b = this.flag.base;
     for (let i = 0; i < pos.count; i++) {
       const x0 = b[i * 3], y0 = b[i * 3 + 1], k = x0 / 2.2;
@@ -1145,6 +1217,7 @@ export class Life {
     }
     pos.needsUpdate = true;
     this.flag.mesh.geometry.computeVertexNormals();
+    }
 
     if (this.chickenGroup.visible) {
       for (const c of this.chickens) {

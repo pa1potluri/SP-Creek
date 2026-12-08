@@ -1,6 +1,7 @@
 // Oil-paint look: a Kuwahara filter with wobbling brush offsets, then impasto relief,
 // canvas weave, colour grade, vignette, grain and cinema bars. Runs after tone mapping.
 import * as THREE from 'three';
+import { dreamyAir, dreamyNight } from './environment.js';
 
 const vert = /* glsl */ `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
@@ -66,6 +67,8 @@ export const LookShader = {
   uniforms: {
     tDiffuse: { value: null }, tDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) },
     uNear: { value: 0.1 }, uFar: { value: 4000 }, uMode: { value: 0 },
+    uDreamyAir: dreamyAir,
+    uDreamyNight: dreamyNight,
     uPoster: { value: 6 }, uOutline: { value: 1 }, uDof: { value: 0 }, uFocus: { value: 10 }, uBloom: { value: 0 },
     uLayers: { value: 7 }, uPaperShadow: { value: 1 }, uPixel: { value: 4 },
     uWash: { value: 0.65 }, uPigment: { value: 0.45 }, uPaper: { value: 0.55 },
@@ -75,6 +78,8 @@ export const LookShader = {
     #include <packing>
     uniform sampler2D tDiffuse, tDepth; uniform vec2 uRes; uniform float uNear, uFar;
     uniform int uMode;
+    uniform vec4 uDreamyAir;
+    uniform vec2 uDreamyNight;
     uniform float uPoster, uOutline, uDof, uFocus, uBloom, uLayers, uPaperShadow, uPixel, uWash, uPigment, uPaper;
     varying vec2 vUv;
     ${noiseFns}
@@ -99,7 +104,7 @@ export const LookShader = {
       float k = uRes.y / 1080.0; // effects keep the same size at any output resolution
       if (uMode == 4) { vec2 cell = max(1.0, floor(uPixel * k)) * px; uv = (floor(vUv / cell) + 0.5) * cell; }
       vec3 c = texture2D(tDiffuse, uv).rgb;
-      if (uMode == 1) {
+      if (uMode == 1 && uDreamyAir.w < 0.5) {
         // depth of field around the subject the camera looks at, then a soft glow on bright light
         float z = dist(uv);
         float coc = clamp(abs(z - uFocus) / max(z, 0.01) * 1.5, 0.0, 1.0) * uDof * 7.0 * k;
@@ -120,6 +125,41 @@ export const LookShader = {
           for (int j = 1; j <= 2; j++) glow += max(texture2D(tDiffuse, uv + vec2(cos(a), sin(a)) * float(j) * 9.0 * k * px).rgb - 0.72, 0.0);
         }
         c += glow / 24.0 * uBloom * 3.0;
+      } else if (uMode == 1) {
+        float z=dist(uv);
+        float land=1.0-step(uFar*0.95,z);
+        // Only distant geometry loses focus; foreground detail never enters the blur.
+        float farFocus=smoothstep(65.0,300.0,z)*land;
+        vec3 soft=c; float total=1.0;
+        if(farFocus>0.01)for(int i=0;i<6;i++){
+          float a=float(i)*2.399963,r=sqrt((float(i)+0.5)/6.0)*farFocus*uDof*5.0*k;
+          vec2 q=clamp(uv+vec2(cos(a),sin(a))*r*px,vec2(0.001),vec2(0.999));
+          float w=smoothstep(45.0,65.0,dist(q));
+          soft+=texture2D(tDiffuse,q).rgb*w;total+=w;
+        }
+        c=mix(c,soft/total,farFocus);
+        vec3 air=uDreamyAir.rgb;
+        float l=dot(c,vec3(0.299,0.587,0.114));
+        vec3 ground=mix(vec3(l),c,0.8);
+        ground=(ground-0.5)*0.88+0.5;
+        float middle=1.0-0.25*smoothstep(80.0,150.0,z)*(1.0-smoothstep(300.0,420.0,z));
+        ground=mix(ground,air,(0.06*(1.0-l)+smoothstep(70.0,500.0,z)*0.16)*middle);
+        // Night foliage retains its painted shading, with green shadows in the sky palette.
+        float green=smoothstep(0.0,0.16,c.g-max(c.r,c.b));
+        vec3 moon=mix(vec3(0.24,0.23,0.39),air,0.45);
+        ground=mix(ground,moon*(0.45+l*0.8),green*uDreamyNight.x*0.8);
+        ground=mix(ground,ground*vec3(0.84,0.86,1.06),uDreamyNight.x*0.35);
+        c=mix(c,ground,land);
+        // A filled spiral spreads highlights into broad halation, without a ring or flare.
+        vec3 glow=vec3(0.0);float weights=0.0;
+        for(int i=0;i<8;i++){
+          float t=(float(i)+0.5)/8.0,a=float(i)*2.399963;
+          vec2 q=clamp(uv+vec2(cos(a),sin(a))*sqrt(t)*46.0*k*px,vec2(0.001),vec2(0.999));
+          vec3 light=texture2D(tDiffuse,q).rgb;
+          float w=exp(-t*3.0);
+          glow+=max(light-0.82,0.0)*w;weights+=w;
+        }
+        c+=glow/weights*uBloom*0.65;
       } else if (uMode == 2) {
         c = poster(c, uPoster);
         c = mix(c, c * 0.25, depthEdge(uv, px * k) * uOutline);

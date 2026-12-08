@@ -61,7 +61,6 @@
 
   <details>
     <summary>Style adjustments</summary>
-    <label class="row check"><span>Family mode (kid-friendly)</span><input type="checkbox" id="familyMode"></label>
     <label class="row"><span>Textures</span>
       <select id="texSet"><option value="auto">Follow the style</option><option value="oil">Oil painted</option><option value="clean">Clean cartoon</option><option value="flat">Flat toy colours</option></select>
     </label>
@@ -137,8 +136,8 @@
 
   <details>
     <summary>Town life</summary>
-    <label class="row"><span>People walking</span><input type="range" data-life="people" min="0" max="24" step="1" value="10"><output></output></label>
-    <label class="row"><span>Horse riders</span><input type="range" data-life="riders" min="0" max="4" step="1" value="2"><output></output></label>
+    <label class="row"><span>People walking</span><input type="range" data-life="people" min="0" max="24" step="1" value="16"><output></output></label>
+    <label class="row"><span>Horse riders</span><input type="range" data-life="riders" min="0" max="6" step="1" value="5"><output></output></label>
     <label class="row"><span>Wind</span><input type="range" data-life="wind" min="0" max="2" step="0.05" value="1"><output></output></label>
     <label class="row check"><span>Stagecoach</span><input type="checkbox" data-life-check="coach" checked></label>
     <label class="row check"><span>Steam train</span><input type="checkbox" data-life-check="train" checked></label>
@@ -252,7 +251,7 @@
     <div id="musicName" class="hint">No music loaded</div>
     <div class="btnrow"><button id="musicToggle">Play / pause music</button></div>
     <label class="row"><span>Music volume</span><input type="range" data-audio="music" min="0" max="1" step="0.05" value="0.8"><output></output></label>
-    <label class="row"><span>Wind ambience</span><input type="range" data-audio="wind" min="0" max="1" step="0.05" value="0"><output></output></label>
+    <label class="row"><span>Wind ambience</span><input type="range" data-audio="wind" min="0" max="1" step="0.05" value="0.15"><output></output></label>
     <label class="row"><span>Place sounds</span><input type="range" data-audio="ambience" min="0" max="1.5" step="0.05" value="0.8"><output></output></label>
     <div class="hint">Birds by day, crickets and owls at night, the river, mill, train, café piano and rain, following the camera. Click anywhere once to start the sound. Videos get the same sounds.</div>
   </details>

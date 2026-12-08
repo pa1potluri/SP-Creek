@@ -1,11 +1,11 @@
 // Music bed + wind + the location soundscape (ambience.js), mixed into one bus that the video
 // recorder can capture, and the same mix rendered offline (faster than real time) for MP4 export.
-import { Ambience } from './ambience.js';
+import { Ambience, preloadRecordings } from './ambience.js';
 
 // wind: seeded brown noise through a low, narrow band-pass and a gentle low-pass. Live, an LFO sweeps it; in a render
 // piece starting at video time t0 and lasting dur, the sweep is written out so it carries on
 // smoothly from the piece before.
-function buildWind(ctx, dest, t0 = null, dur = 0) {
+function buildWind(ctx, dest, t0 = null, dur = 0, recordings = {}) {
   const len = ctx.sampleRate * 4, buf = ctx.createBuffer(1, len, ctx.sampleRate), data = buf.getChannelData(0);
   let last = 0, seed = 731;
   for (let i = 0; i < len; i++) {
@@ -14,7 +14,7 @@ function buildWind(ctx, dest, t0 = null, dur = 0) {
     data[i] = last * 2.5;
   }
   const src = ctx.createBufferSource();
-  src.buffer = buf;
+  src.buffer = recordings.wind || buf;
   src.loop = true;
   const bp = ctx.createBiquadFilter();
   bp.type = 'bandpass';
@@ -22,8 +22,10 @@ function buildWind(ctx, dest, t0 = null, dur = 0) {
   bp.Q.value = 1.0;
   const lp = ctx.createBiquadFilter();
   lp.type = 'lowpass'; lp.frequency.value = 550; lp.Q.value = 0.55;
-  src.connect(bp).connect(lp).connect(dest);
-  src.start(0, t0 === null ? 0 : ((t0 % 4) + 4) % 4);
+  const trim = ctx.createGain(); trim.gain.value = 0.5;
+  if (recordings.wind) src.connect(lp); else src.connect(bp).connect(lp);
+  lp.connect(trim).connect(dest);
+  src.start(0, t0 === null ? 0 : ((t0 % src.buffer.duration) + src.buffer.duration) % src.buffer.duration);
   if (t0 !== null) {
     const n = Math.max(2, Math.ceil(dur * 20)), curve = new Float32Array(n);
     for (let i = 0; i < n; i++) curve[i] = 220 + 45 * Math.sin(2 * Math.PI * 0.025 * (t0 + (i / (n - 1)) * dur));
@@ -63,11 +65,15 @@ export class AudioEngine {
     this.windGain = ctx.createGain();
     this.windGain.gain.value = this.windVol * 0.3;
     this.windGain.connect(this.master);
-    buildWind(ctx, this.windGain);
+
     this.ambGain = ctx.createGain();
     this.ambGain.gain.value = this.ambVol;
     this.ambGain.connect(this.master);
-    this.amb = new Ambience(ctx, this.ambGain);
+    this.recordingsReady = preloadRecordings(ctx).then(recordings => {
+      buildWind(ctx, this.windGain, null, 0, recordings);
+      this.amb = new Ambience(ctx, this.ambGain, 0, recordings);
+      return recordings;
+    });
   }
 
   quack(event) {
@@ -200,6 +206,7 @@ export class AudioEngine {
   async *renderChunks(seconds, frames = [], fps = 30, chunk = 60) {
     const sr = 48000, PRE = 2, FADE = 0.1, nf = Math.round(FADE * sr);
     const music = this.music ? await new OfflineAudioContext(2, sr, sr).decodeAudioData(await this.music.file.arrayBuffer()) : null;
+    const recordings = await preloadRecordings(new OfflineAudioContext(2, sr, sr));
     let tail = null; // the previous piece's overlap
     for (let a = 0; a < seconds; a += chunk) {
       const b = Math.min(seconds, a + chunk), start = Math.max(0, a - PRE), end = b + FADE;
@@ -216,13 +223,13 @@ export class AudioEngine {
         const g = ctx.createGain();
         g.gain.value = this.windVol * 0.3;
         g.connect(ctx.destination);
-        buildWind(ctx, g, start, end - start);
+        buildWind(ctx, g, start, end - start, recordings);
       }
       if (frames.length && this.ambVol > 0) {
         const g = ctx.createGain();
         g.gain.value = this.ambVol;
         g.connect(ctx.destination);
-        const amb = new Ambience(ctx, g, start);
+        const amb = new Ambience(ctx, g, start, recordings);
         const f0 = Math.floor(start * fps), f1 = Math.min(frames.length, Math.ceil(end * fps));
         for (let i = f0; i < f1; i++) amb.update(frames[i], i / fps - start, 1 / fps);
       }

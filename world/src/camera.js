@@ -1,3 +1,5 @@
+import { GROUPS } from './play-cast.js';
+import { castStageViews } from './areas/cast-stages.js';
 import { gardenViews, GARDEN } from './areas/garden.js';
 import {fairViews} from './areas/fair-day.js';
 // Camera director: slow cinematic shots, smooth flights between them (no cuts, no dissolves),
@@ -150,9 +152,9 @@ function makeShots() {
     pathShot('Snowman in the Square',[[G(11,3.2,-45),G(4.8,1.4,-53)],[G(13,3.3,-49),G(4.8,1.4,-53)]],100),
   ].map(s=>({...s,group:'Seasonal views',clearance:1.5}));
   const starViews=[
-    {name:'Brother and sister walk',duration:120,group:'Brother and sister',clearance:1.5,loop:true,sample(t,out){const f=starCameraFocus(),x=f.pos.x+Math.sin(f.yaw)*4.8,z=f.pos.z+Math.cos(f.yaw)*4.8;out.pos.set(x,Math.max(walkHeight(x,z)+1.55,f.pos.y+1.55),z);out.look.copy(f.pos);out.look.y+=1.05;}},
-    pathShot('At the pond',[[V(-71,walkHeight(-71,78)+2.1,78),V(-69,walkHeight(-69,83.5)+1,83.5)],[V(-67,walkHeight(-67,78)+2.1,78),V(-69,walkHeight(-69,83.5)+1,83.5)]],100),
-  ].map(s=>({...s,group:'Brother and sister',clearance:1.5}));
+    {name:'The children walk',duration:120,group:'The children',clearance:1.5,loop:true,sample(t,out){const f=starCameraFocus(),x=f.pos.x+Math.sin(f.yaw)*4.8,z=f.pos.z+Math.cos(f.yaw)*4.8;out.pos.set(x,Math.max(walkHeight(x,z)+1.55,f.pos.y+1.55),z);out.look.copy(f.pos);out.look.y+=1.05;}},
+    pathShot('The children at the pond',[[V(-71,walkHeight(-71,78)+2.1,78),V(-69,walkHeight(-69,83.5)+1,83.5)],[V(-67,walkHeight(-67,78)+2.1,78),V(-69,walkHeight(-69,83.5)+1,83.5)]],100),
+  ].map(s=>({...s,group:'The children',clearance:1.5}));
   const coveViews=[
     pathShot('Sunset Cove from above',[[G(-289,62,118),V(-366,3,25)],[G(-291,65,92),V(-368,3,17)]],100),
     {name:'Beach walk at sunset',duration:120,loop:true,sample(t,out){const p=beachWalk(),z=p.z+Math.cos(p.yaw)*5,x=p.x;out.pos.set(x,walkHeight(x,z)+1.6,z);out.look.set(p.x,p.y+1,p.z);}},
@@ -161,11 +163,11 @@ function makeShots() {
     {name:'Two small friends on a big beach',duration:35,loop:false,sample(t,out){const p=stageCove('beach',t+15);out.pos.set(-299-t*0.04,55,-5-t*0.08);out.look.set(p.x,p.y,p.z);}},
     {name:'Down the lantern lane',duration:35,loop:false,sample(t,out){const p=stageCove('lane',t),x=p.x+6;out.pos.set(x,Math.max(p.y+3.5,walkHeight(x,p.z)+1.6),p.z);out.look.set(p.x-12,p.y+2,p.z);}},
   ].map(s=>({...s,group:'Sunset Cove',clearance:1.5}));
-  const momentViews=Object.entries(MOMENTS).map(([kind,spec])=>({name:spec.label,moment:kind,group:'Little moments',duration:40,loop:false,clearance:1.5,sample(t,out){const f=momentFocus(kind),drift=Math.sin(t/40*Math.PI)*0.3,x=f.pos.x+spec.offset[0]+drift,z=f.pos.z+spec.offset[2];out.pos.set(x,Math.max(f.pos.y+spec.offset[1],walkHeight(x,z)+1.8),z);out.look.copy(f.pos);out.look.y+=spec.lookY||0.9;}}));
+  const momentViews=Object.entries(MOMENTS).map(([kind,spec])=>({name:spec.label,moment:kind,group:'Moments with the children',duration:40,loop:false,clearance:1.5,sample(t,out){const f=momentFocus(kind),drift=Math.sin(t/40*Math.PI)*0.3,x=f.pos.x+spec.offset[0]+drift,z=f.pos.z+spec.offset[2];out.pos.set(x,Math.max(f.pos.y+spec.offset[1],walkHeight(x,z)+1.8),z);out.look.copy(f.pos);out.look.y+=spec.lookY||0.9;}}));
   const balloonViews=[['Lift off',0,30],['Over the valley',30,180],['Coming home',210,30]].map(([name,phase,duration])=>({name,duration,balloonPhase:phase,group:'Balloon ride',loop:false,clearance:1.5,sample(t,out){const p=sampleBalloonRide(phase+t);out.pos.set(p.x-14,Math.max(p.y+6,walkHeight(p.x-14,p.z+23)+2),p.z+23);out.look.copy(p);out.look.y+=6;}}));
   const trainViews=[['All aboard',0,30],['Window view',30,150],['Seaside halt',180,60]].map(([name,phase,duration],i)=>({name,duration,trainPhase:phase,group:'Little train trip',loop:false,clearance:1.5,sample(t,out){const trip=sampleTrainTrip(phase+t),focus=sampleTrainTrack(trip.distance-11.4),side=i===0?-4.5:7,x=i===2?focus.pos.x+25:focus.pos.x+Math.cos(focus.yaw)*side,z=i===2?focus.pos.z+20:focus.pos.z-Math.sin(focus.yaw)*side+(i===0?9:2);out.pos.set(x,Math.max(focus.pos.y+(i===2?12:2.6),walkHeight(x,z)+1.5),z);out.look.copy(focus.pos);out.look.y+=2.5;}}));
   const rainyViews=[['Puddle smiles','puddles',30],['Raindrops on the cafe window','window',20],['A rainbow after the rain','rainbow',190]].map(([name,kind,duration])=>({name,duration,rainy:kind,group:'Rainy day fun',loop:false,clearance:1.5,sample(t,out){const f=rainyFocus(kind);if(kind==='window'){out.pos.copy(f.camera);out.look.copy(f.pos);out.look.y+=1.15;}else if(kind==='rainbow'){const distance=9+12*THREE.MathUtils.smoothstep(t,140,185),x=f.pos.x-f.direction.x*distance,z=f.pos.z-f.direction.z*distance;out.pos.copy(G(x,2+0.5*THREE.MathUtils.smoothstep(t,140,185),z));out.look.set(x+f.direction.x*115,terrainHeight(x,z)+23,z+f.direction.z*115);}else{out.pos.copy(G(f.pos.x+5,2.7,f.pos.z+6));out.look.copy(f.pos);out.look.y+=1.1;}}}));
-  const marketViews=[{name:'Market day in the square',market:'wide',duration:100,loop:true,group:'Market day',clearance:1.5,sample(t,out){out.pos.copy(G(28+Math.sin(t*0.02),26,-12));out.look.copy(G(0,1,-43));}},{name:'A balloon for a little boy',market:'balloon',duration:80,loop:false,group:'Market day',clearance:1.5,sample(t,out){out.pos.copy(G(-4.5,2.9,-20));out.look.copy(marketFocus('balloon'));out.look.y+=1.5;}},{name:'Sharing a bakery bun',market:'bun',duration:110,loop:false,group:'Market day',clearance:1.5,sample(t,out){out.pos.copy(G(3.5,2.4,-17.5));out.look.copy(marketFocus('bun'));out.look.y+=1.1;}}];
+  const marketViews=[{name:'Market day in the square',market:'wide',duration:100,loop:true,group:'Market day',clearance:1.5,sample(t,out){out.pos.copy(G(28+Math.sin(t*0.02),26,-12));out.look.copy(G(0,1,-43));}},{name:'A balloon at the market',market:'balloon',duration:80,loop:false,group:'Market day',clearance:1.5,sample(t,out){out.pos.copy(G(-4.5,2.9,-20));out.look.copy(marketFocus('balloon'));out.look.y+=1.5;}},{name:'Sharing a bakery bun',market:'bun',duration:110,loop:false,group:'Market day',clearance:1.5,sample(t,out){out.pos.copy(G(3.5,2.4,-17.5));out.look.copy(marketFocus('bun'));out.look.y+=1.1;}}];
   const rowingViews=[['A little boat on the lake','lake',0,80],['Drifting past the waterfall','lake',80,80],['A little boat at Sunset Cove','cove',0,80]].map(([name,kind,phase,duration],i)=>({name,duration,rowing:kind,rowingPhase:phase,loop:false,group:'A little boat trip',clearance:1.5,sample(t,out){const f=rowingFocus(kind,phase+t),x=f.pos.x+(i===2?-8:i===1?7:11),z=f.pos.z+(i===2?8:i===1?5:13);out.pos.set(x,Math.max(f.pos.y+(i===0?10:3.5),walkHeight(x,z)+1.8),z);out.look.copy(f.pos);out.look.y+=0.9;}}));
   const episodeViews=[
     {name:'Rain over SP Creek',rainy:'puddles',sample(t,out){out.pos.copy(G(22,23,40));out.look.copy(G(0,1,15));}},
@@ -206,6 +208,7 @@ export class Director {
     this.dom = dom;
     this.shots = makeShots();
     this.shots.push(...fairViews());
+    this.shots.push(...castStageViews(GROUPS));
     this.speed = 1;
     this.sway = 0.4;
     this.segSeconds = 6;

@@ -47,5 +47,5 @@ export const STYLES = {
 };
 
 
-STYLES.dreamy={...STYLES.film,label:'Dreamy',paint:{...STYLES.film.paint,sat:1.06,warmth:.06},look:{...STYLES.film.look,dof:.12,bloom:.22}};
+STYLES.dreamy={...STYLES.film,label:'Dreamy',plants:'dreamy',paint:{...STYLES.film.paint,sat:1,warmth:0,contrast:1,vignette:0},look:{mode:1,dof:.7,bloom:.35}};
 export const KIDS_STYLES=['oil','dreamy','anime','toy','paper','pixel'];

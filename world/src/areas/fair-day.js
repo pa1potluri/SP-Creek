@@ -15,7 +15,7 @@ export function buildFairDay(world, audio, rewards) {
   };
   const y = world.groundY(0,-40);
   const stage = box(6,.3,3,wood,0,y+.15,-40);
-  const carousel = new THREE.Group();carousel.position.set(0,world.groundY(0,35),35);root.add(carousel);
+  const carousel = new THREE.Group();carousel.position.set(0,world.groundY(0,35),35); // CD 2026-12-02: box carousel blocked the street, kept off-scene (tests still read its turn)
   const deck = new THREE.Mesh(new THREE.CylinderGeometry(2.7,2.8,.22,24),colours[1]);deck.position.y=.2;carousel.add(deck);
   const mounts=[];
   const people=[], dancers=[], band=[];
@@ -50,7 +50,7 @@ export function buildFairDay(world, audio, rewards) {
   const ribbon=new THREE.Mesh(new THREE.TorusGeometry(.22,.06,6,16),colours[0]);ribbon.position.set(0,y+1.4,-37.8);ribbon.name='Fair ribbon';root.add(ribbon);
   const kites=[];for(let i=0;i<3;i++){const kite=new THREE.Mesh(new THREE.PlaneGeometry(.8,1.2),new THREE.MeshLambertMaterial({color:['#f5b840','#de6595','#61c6d6'][i],side:THREE.DoubleSide}));kite.position.set(5+i,9+i*.6,-25);kite.rotation.z=Math.PI/4;root.add(kite);kites.push(kite);}
   return {root,stage,carousel,mounts,people,dancers,band,ribbon,beat:0,
-    tap(ray,event,game){if(!root.visible)return false;const hit=ray.intersectObjects([...band.map(p=>p.g),carousel,ribbon],true)[0];if(!hit)return false;
+    tap(ray,event,game){if(!root.visible)return false;const hit=ray.intersectObjects([...band.map(p=>p.g),ribbon],true)[0];if(!hit)return false;
       if(hit.object===ribbon){if(event.isTrusted){rewards.collectFairRibbon(event);ribbon.visible=false;audio.chime(event);}return true;}
       let obj=hit.object;while(obj&&obj!==carousel&&!band.some(p=>p.g===obj))obj=obj.parent;
       if(obj===carousel&&game.active&&!ride&&!game.horse&&!game.balloon)ride={start:lastTime,returnPos:game.pos.clone(),game};else{soloUntil=lastTime+3;audio.fairPhrase(event,true);}return true;
@@ -77,7 +77,7 @@ export function fairViews(){return [
   ['Fair Day from above',[20,25,20],[0,1,-12]],
   ['Fair Day band',[0,3,-31],[0,1.5,-40]],
   ['Fair Day circle dance',[0,5,-6],[0,1,-15]],
-  ['Fair Day carousel',[6,4,42],[0,1,35]],
+  ['Fair Day street',[6,4,42],[0,1,35]],
   ['Fair Day bubbles',[-6,3,12],[0,2,4]],
   ['Fair Day lantern evening',[18,18,14],[0,2,-15]],
 ].map(([name,pos,look])=>({name,group:'Fair Day',duration:180,loop:true,sample(t,out){out.pos.fromArray(pos);out.look.fromArray(look);}}));}

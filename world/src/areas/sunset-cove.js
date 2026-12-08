@@ -33,7 +33,7 @@ export async function buildSunsetCove(world,life){
   function add(geo,m,x,y,z,sx=1,sy=1,sz=1,parent=root){const mesh=new THREE.Mesh(geo,m);mesh.position.set(x,y,z);mesh.scale.set(sx,sy,sz);mesh.castShadow=mesh.receiveShadow=true;parent.add(mesh);return mesh;}
   function instances(geo,m,items){const mesh=new THREE.InstancedMesh(geo,m,items.length);items.forEach(([x,y,z,sx=1,sy=1,sz=1,yaw=0],i)=>{q.setFromAxisAngle(v.set(0,1,0),yaw);mesh.setMatrixAt(i,matrix.compose(v.set(x,y,z),q,scale.set(sx,sy,sz)));});mesh.castShadow=mesh.receiveShadow=true;mesh.computeBoundingSphere();root.add(mesh);batches.push(mesh);return mesh;}
   const laneMaterial=world.paintedMaterial('cobblestones',1,1,{vertexColors:true,transparent:true,side:THREE.DoubleSide,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-4});
-  const laneBefore=laneMaterial.onBeforeCompile;laneMaterial.onBeforeCompile=(shader,r)=>{laneBefore.call(laneMaterial,shader,r);shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying float vCoveAcross;').replace('#include <begin_vertex>','#include <begin_vertex>\nvCoveAcross=uv.x;');shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vCoveAcross;').replace('#include <opaque_fragment>','diffuseColor.a *= smoothstep(0.0,0.06,vCoveAcross)*(1.0-smoothstep(0.94,1.0,vCoveAcross));\n#include <opaque_fragment>');};laneMaterial.customProgramCacheKey=()=> 'cove-lane-v2';
+  const laneBefore=laneMaterial.onBeforeCompile;laneMaterial.onBeforeCompile=(shader,r)=>{laneBefore.call(laneMaterial,shader,r);shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nattribute float across;\nvarying float vCoveAcross;').replace('#include <begin_vertex>','#include <begin_vertex>\nvCoveAcross=across;');shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nvarying float vCoveAcross;').replace('#include <opaque_fragment>','diffuseColor.a *= smoothstep(0.0,0.06,vCoveAcross)*(1.0-smoothstep(0.94,1.0,vCoveAcross));\n#include <opaque_fragment>');};laneMaterial.customProgramCacheKey=()=> 'cove-lane-v3';
   const cottages=[];
   for(let row=0;row<5;row++)for(let col=0;col<3;col++){
     const seed=row*3+col,x=-303-col*15+Math.sin(seed*2.4)*2,z=-38+row*23+(col%2)*2+Math.cos(seed*1.9)*3,y=terrainHeight(x,z),yaw=Math.sin(seed*1.7)*0.16,size=0.88+(seed%4)*0.07;
@@ -42,12 +42,13 @@ export async function buildSunsetCove(world,life){
   }
   for(let z=-100;z<=175;z+=16)world.registerAreaPad({x:coastX(z)+11,z,hx:8,hz:9,blend:2,y:terrainHeight(coastX(z)+11,z)});
   const laneTop=terrainHeight(-297,20),laneBottom=terrainHeight(-350,20);laneHeight=x=>THREE.MathUtils.lerp(laneTop,laneBottom,THREE.MathUtils.clamp((-297-x)/53,0,1));
-  world.registerAreaPad({x:-323.5,z:20,hx:26.5,hz:2.7,blend:1,y:(laneTop+laneBottom)/2,slopeX:(laneTop-laneBottom)/53});
+  const lanePad={x:-323.5,z:20,hx:26.5,hz:2.7,blend:1,y:(laneTop+laneBottom)/2,slopeX:(laneTop-laneBottom)/53};world.registerAreaPad(lanePad);
   const deckFloor={cx:-373,cz:30,ax:1,az:0,bx:0,bz:1,hx:23,hz:2.5,y:1.2};
   world.registerAreaPad({x:-349,z:30,hx:2,hz:2.2,blend:5,y:1.16});
   const sea=world.createSea([deckFloor]);world.updateTerrain();
   const footprintHeights=p=>{const heights=[];for(const dx of [-3.7,0,3.7])for(const dz of [-3.5,0,3.5])heights.push(groundHeight(p.x+(Math.cos(p.yaw)*dx+Math.sin(p.yaw)*dz)*p.size,p.z+(-Math.sin(p.yaw)*dx+Math.cos(p.yaw)*dz)*p.size));return heights;};
   for(const p of cottages){p.y=Math.max(...footprintHeights(p))+.04;world.registerAreaPad({x:p.x,z:p.z,hx:6.5,hz:6.5,blend:3,y:p.y});}
+  world.registerAreaPad(lanePad); // again, after the cottage pads: later pads win, so the stepped lane keeps its even slope
   world.updateTerrain();
   const foundations=cottages.map(p=>{const h=footprintHeights(p);p.y=Math.max(p.y,...h)+.02;const height=Math.max(.18,p.y-Math.min(...h)+.12);return[p.x,p.y-height/2,p.z,7.6*p.size,height,7.2*p.size,p.yaw];});
   const stone=world.paintedMaterial('stone',1,1,{color:'#d8c7ab'})||mat('#d8c7ab'),paving=world.paintedMaterial('cobblestones',1,1,{color:'#eadac0'})||stone;
@@ -83,12 +84,16 @@ export async function buildSunsetCove(world,life){
   const shoreGeo=new THREE.BufferGeometry();shoreGeo.setAttribute('position',new THREE.Float32BufferAttribute(shorePos,3));shoreGeo.setAttribute('uv',new THREE.Float32BufferAttribute(shoreUV,2));shoreGeo.setIndex(shoreIndex);shoreGeo.computeVertexNormals();shoreSand.transparent=false;shoreSand.vertexColors=false;const shoreline=add(shoreGeo,shoreSand,0,0,0);shoreline.name='Smooth rounded sand shoreline';
 
   const paths=[],cottagePaths=[],pathRoutes=[];
-  const path=(points,width)=>{const m=world._ribbon(points,width,laneMaterial,{lift:.09,step:.5,fitGround:true});root.attach(m);paths.push(m);pathRoutes.push({points,width});return m;};
-  for(const [points,width]of [[[[ -269,0],[-285,10],[-296,20],[-350,20]],5],[[[-310.5,-55],[-310.5,75]],2.6],[[[-325.5,-55],[-325.5,75]],2.6]])path(points,width);
+  const path=(points,width,drawn=[points])=>{let m;for(const line of drawn){m=world._ribbon(line,width,laneMaterial,{lift:.09,step:.5,fitGround:true,tile:2.4});root.attach(m);paths.push(m);}pathRoutes.push({points,width});return m;};
+  for(const [points,width,drawn]of [[[[ -269,0],[-285,10],[-296,20],[-350,20]],5,[[[-269,0],[-285,10],[-296.5,20]]]],...[-310.5,-325.5].map(x=>[[[x,-55],[x,75]],2.6,[[[x,-55],[x,17.6]],[[x,22.4],[x,75]]]])])path(points,width,drawn); // the stepped lane is drawn only up to the steps, which pave the rest
   for(const p of cottages){const front=d=>[p.x+(-1.6*Math.cos(p.yaw)+d*Math.sin(p.yaw))*p.size,p.z+(1.6*Math.sin(p.yaw)+d*Math.cos(p.yaw))*p.size],a=front(4.2),b=front(7),road=Math.abs(p.x+310.5)<Math.abs(p.x+325.5)?-310.5:-325.5;const points=[a,b,[road,b[1]]];path(points,1.8);cottagePaths.push(points);}
   for(const z of [-28,-6.5])path([[-347,z],[-299,z]],1.8);
   path([[-350,20],[-346,26],[-349,30],[-351,30]],2.4);
-  const steps=[];for(let i=0;i<88;i++){const x=-297-i*0.6;steps.push([x,laneHeight(x)+0.04,20,0.65,0.12,5]);}instances(new THREE.BoxGeometry(1,1,1),paving,steps);
+  // Steps share one mesh with world-scale UVs (2.4 m tiles): a whole tile squeezed onto each 0.65 m step smeared the stones into streaks.
+  const stepGeos=[];for(let i=0;i<88;i++){const x=-297-i*0.6,under=[-.33,.33].flatMap(dx=>[17.5,18.75,20,21.25,22.5].map(z=>groundHeight(x+dx,z))),top=Math.max(laneHeight(x)+.1,Math.max(...under)+.04),bottom=Math.min(...under)-.1;
+    // each step sits above the rendered ground under it (the 4.4 m ground triangles poked through flat steps)
+    const g=new THREE.BoxGeometry(0.65,top-bottom,5).translate(x,(top+bottom)/2,20),p=g.attributes.position,n=g.attributes.normal,uv=g.attributes.uv;for(let k=0;k<p.count;k++){const sideX=Math.abs(n.getX(k))>.5,flat=Math.abs(n.getY(k))>.5;uv.setXY(k,(sideX?p.getZ(k):p.getX(k))/2.4,(flat?p.getZ(k):p.getY(k))/2.4);}stepGeos.push(g);}
+  add(mergeGeometries(stepGeos),paving,0,0,0);stepGeos.forEach(g=>g.dispose());
   const squareY=terrainHeight(-317,-4);add(new THREE.CylinderGeometry(4.2,4.4,0.15,32),white,-317,squareY+0.04,-4);add(new THREE.CylinderGeometry(1.3,1.5,0.7,24),white,-317,squareY+0.4,-4);add(new THREE.CylinderGeometry(1.25,1.25,0.06,24),blue,-317,squareY+0.78,-4);add(new THREE.SphereGeometry(0.45,12,8),cream,-317,squareY+1.4,-4,1,0.45,1);world.colliders.circles.push({x:-317,z:-4,r:1.7});
   const clearPlant=(x,z,r)=>x>coastX(z)+30&&Math.hypot(x+317,z+4)>3+r&&cottages.every(p=>{const dx=x-p.x,dz=z-p.z;return Math.abs(dx*Math.cos(p.yaw)-dz*Math.sin(p.yaw))>3.7*p.size+r||Math.abs(dx*Math.sin(p.yaw)+dz*Math.cos(p.yaw))>3.5*p.size+r;})&&pathRoutes.every(({points,width})=>points.every((a,i)=>{const b=points[i+1];if(!b)return true;const dx=b[0]-a[0],dz=b[1]-a[1],t=THREE.MathUtils.clamp(((x-a[0])*dx+(z-a[1])*dz)/(dx*dx+dz*dz),0,1);return Math.hypot(x-a[0]-t*dx,z-a[1]-t*dz)>width/2+r;}));
   const shrubs=[],gardenRocks=[];
@@ -127,7 +132,7 @@ export async function buildSunsetCove(world,life){
   const railParts=[];for(const side of [-1,1]){for(let x=-395;x<=-350;x+=3)railParts.push(new THREE.BoxGeometry(0.14,1.3,0.14).translate(x,1.8,30+side*2.45));railParts.push(new THREE.BoxGeometry(46,0.12,0.12).translate(-373,2.35,30+side*2.45));world.colliders.segs.push({ax:-396,az:30+side*2.45,bx:-350,bz:30+side*2.45});}world.colliders.segs.push({ax:-395.7,az:27.5,bx:-395.7,bz:32.5});railParts.push(new THREE.BoxGeometry(0.12,0.12,5).translate(-395.7,2.35,30));add(mergeGeometries(railParts),wood,0,0,0);
   const rowingBoat=makeRowingBoat(world,root,t=>{const a=t/240*Math.PI*2,z=-45+Math.cos(a)*7,x=coastX(z)-6+Math.sin(a)*1.2,dz=-Math.sin(a)*7,dx=(coastX(z+0.01)-coastX(z-0.01))/0.02*dz+Math.cos(a)*1.2;return {pos:new THREE.Vector3(x,WATER_Y+0.15,z),yaw:Math.atan2(dx,dz)};},p=>p.x=Math.min(p.x,coastX(p.z)-1.5));
   const boats=[];for(let i=0;i<3;i++){const g=new THREE.Group();g.position.set(-380-i*9,-0.6,38+i*6);root.add(g);add(new THREE.SphereGeometry(1,16,10,0,Math.PI*2,Math.PI/2,Math.PI/2),i%2?blue:wood,0,0,0,1,0.6,2.7,g);add(new THREE.BoxGeometry(1.6,0.13,0.5),wood,0,0.10,0,1,1,1,g);if(i===2){add(new THREE.CylinderGeometry(0.05,0.07,5,8),wood,0,2.4,0,1,1,1,g);const sailGeo=new THREE.BufferGeometry();sailGeo.setAttribute('position',new THREE.Float32BufferAttribute([0,4.7,0,0,0.6,0,0,0.6,2.3],3));sailGeo.computeVertexNormals();add(sailGeo,new THREE.MeshLambertMaterial({color:'#f3dfb3',side:THREE.DoubleSide}),0,0,0,1,1,1,g);}boats.push(g);}
-  const actors=new THREE.Group();actors.name='Cove strolls';root.add(actors);const siblings={brother:makeCharacter(CAST.brother),sister:makeCharacter(CAST.sister)};for(const p of Object.values(siblings))actors.add(p.g);
+  const actors=new THREE.Group();actors.name='Cove strolls';root.add(actors);const siblings={kidA:makeCharacter(CAST.kidA),kidB:makeCharacter(CAST.kidB)};for(const p of Object.values(siblings))actors.add(p.g);
   const walkers=Array.from({length:4},(_,i)=>{const p=makeCharacter(randomTownsfolk(i%2?'townswoman':'shopkeeper'));actors.add(p.g);return p;});
   // World-anchored cloud layers retain depth when moving or zooming around the coast.
   const cloudCanvas=document.createElement('canvas');cloudCanvas.width=256;cloudCanvas.height=128;
@@ -150,7 +155,7 @@ export async function buildSunsetCove(world,life){
     footprints.material.opacity=0.6;
     boats.forEach((g,i)=>{g.position.y=-0.6+Math.sin(t*0.7+i)*0.06;g.rotation.z=Math.sin(t*0.4+i)*0.035;});
     const staged=area.stage;area.stage=null;
-    for(const [role,p]of Object.entries(siblings)){const point=staged?episodeWalk(staged.kind,staged.t):beachWalk(t+(role==='brother'?1.2:0)),side=role==='brother'?-0.36:0.36,px=point.x+Math.cos(point.yaw)*side,pz=point.z-Math.sin(point.yaw)*side;p.g.position.set(px,(staged?.kind==='lane'?point.y:groundHeight(px,pz))+0.02,pz);p.g.rotation.y=point.yaw;animatePerson(p,(staged?staged.t:t)*4.5,0.5);if(staged){const arm=role==='brother'?1:0;p.arms[arm].rotation.set(0,0,role==='brother'?0.35:-0.35);p.elbows[arm].rotation.set(-0.15,0,0);}else if(role==='sister'){p.arms[0].rotation.set(-0.3,0,0.15);p.arms[1].rotation.set(-0.3,0,-0.15);p.elbows[0].rotation.set(-0.8,0,0.8);p.elbows[1].rotation.set(-0.8,0,-0.8);}}
+    for(const [role,p]of Object.entries(siblings)){const point=staged?episodeWalk(staged.kind,staged.t):beachWalk(t+(role==='kidA'?1.2:0)),side=role==='kidA'?-0.36:0.36,px=point.x+Math.cos(point.yaw)*side,pz=point.z-Math.sin(point.yaw)*side;p.g.position.set(px,(staged?.kind==='lane'?point.y:groundHeight(px,pz))+0.02,pz);p.g.rotation.y=point.yaw;animatePerson(p,(staged?staged.t:t)*4.5,0.5);if(staged){const arm=role==='kidA'?1:0;p.arms[arm].rotation.set(0,0,role==='kidA'?0.35:-0.35);p.elbows[arm].rotation.set(-0.15,0,0);}else if(role==='kidB'){p.arms[0].rotation.set(-0.3,0,0.15);p.arms[1].rotation.set(-0.3,0,-0.15);p.elbows[0].rotation.set(-0.8,0,0.8);p.elbows[1].rotation.set(-0.8,0,-0.8);}}
     walkers.forEach((p,i)=>{const x=-323+Math.sin(t*0.017+i*1.7)*24,z=i%2?-6.5:-28;p.g.position.set(x,terrainHeight(x,z),z);p.g.visible=!staged&&p.g.position.distanceTo(camera.position)>=6;p.g.rotation.y=Math.cos(t*0.017+i*1.7)>0?Math.PI/2:-Math.PI/2;animatePerson(p,t*3.5+i,0.6);});
   }};world.sunsetCove=area;return area;
 }

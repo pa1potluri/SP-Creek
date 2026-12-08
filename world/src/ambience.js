@@ -1,4 +1,4 @@
-// A peaceful soundscape synthesized on the fly (no sound files): birdsong by day, crickets and owls
+// A peaceful soundscape with optional local recordings: birdsong by day, crickets and owls
 // at night, the river, the mill wheel, the steam train, a piano in the cafe, and rain.
 // Everything follows a listener state (where the camera or player is, which way it faces, the mood).
 // update(state, when, dt) is called every frame: live with the AudioContext clock, or, for a video,
@@ -21,6 +21,48 @@ const near = (d, n, f) => 1 - smooth(n, f, d);
 const MILL = { x: 48, z: riverZ(48) + 8 };
 const CAFE = { x: 7.3, z: 8 };
 const STATION = { x: 66, z: 10 };
+
+// Shared by live audio and every offline export chunk. No AudioContext is opened here.
+let recordingsPromise;
+export function preloadRecordings(ctx) {
+  return recordingsPromise ||= (async () => {
+    const buffers = {};
+    await Promise.all(['river', 'sea', 'waterfall', 'rain', 'wind', 'forest'].map(async name => {
+      for (const ext of ['ogg', 'mp3']) {
+        try {
+          const response = await fetch(new URL(`../assets/sound/${name}.${ext}`, import.meta.url));
+          if (!response.ok) continue;
+          const decoded = await ctx.decodeAudioData(await response.arrayBuffer());
+          if (decoded.duration < 0.25) continue;
+          // Overlap the end with the beginning, then trim the consumed beginning.
+          const overlap = Math.min(Math.round(decoded.sampleRate * 0.1), Math.floor(decoded.length / 4));
+          const loop = ctx.createBuffer(decoded.numberOfChannels, decoded.length - overlap, decoded.sampleRate);
+          for (let c = 0; c < loop.numberOfChannels; c++) {
+            const input = decoded.getChannelData(c), output = loop.getChannelData(c);
+            output.set(input.subarray(overlap));
+            for (let i = 0; i < overlap; i++) {
+              const t = i / overlap, j = output.length - overlap + i;
+              output[j] = output[j] * (1 - t) + input[i] * t;
+            }
+          }
+          buffers[name] = loop;
+          break;
+        } catch { /* Missing or unsupported recordings keep the quiet fallback. */ }
+      }
+    }));
+    return buffers;
+  })();
+}
+
+// Smooth seeded variation follows world time in live playback and offline chunks.
+function waterMotion(time, seed) {
+  const wave = (rate, offset) => {
+    const t = time * rate + offset, i = Math.floor(t), f = t - i;
+    const random = n => { const v = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; };
+    return random(i) + (random(i + 1) - random(i)) * f * f * (3 - 2 * f);
+  };
+  return 0.65 * wave(0.6, 0) + 0.35 * wave(1.3, 7);
+}
 
 // ---------- sample buffers, made once per AudioContext ----------
 function noise(ctx, seconds, kind) {
@@ -60,17 +102,18 @@ function crickets(ctx, seconds) {
 export class Ambience {
   // t0: the video time at which this context's clock reads 0 (a long render is mixed in pieces,
   // and the piano keeps its beat across them)
-  constructor(ctx, out, t0 = 0) {
+  constructor(ctx, out, t0 = 0, recordings = {}) {
     this.t0 = t0;
     this.ctx = ctx;
     this.out = out;
+    this.recordings = recordings;
     this.buf = { white: noise(ctx, 3, 'white'), pink: noise(ctx, 6, 'pink'), crickets: crickets(ctx, 6) };
     // continuous beds, each with its own gain (and a panner where it has a direction)
-    this.sea=this._bed(this.buf.pink,[['highpass',80],['lowpass',650]],true);
-    this.seaBreeze=this._bed(this.buf.pink,[['lowpass',380]],true);
-    this.river = this._bed(this.buf.pink, [['highpass', 220], ['lowpass', 1600]], true);
-    this.rain = this._bed(this.buf.white, [['highpass', 1100], ['lowpass', 7000]]);
-    this.cricket = this._bed(this.buf.crickets, [['highpass', 3000]]);
+    this.sea=this._bed(recordings.sea || this.buf.pink,[['highpass',80],['lowpass',500]],true, 0.5, !!recordings.sea);
+    this.seaBreeze=this._bed(recordings.wind || this.buf.pink,[['lowpass',380]],true, 0.5, !!recordings.wind);
+    this.river = this._bed(recordings.river || this.buf.pink, [['highpass', 220], ['lowpass', 900]], true, 1, !!recordings.river);
+    this.rain = this._bed(recordings.rain || this.buf.white, [['highpass', 1100], ['lowpass', 4000]], false, 0.5, !!recordings.rain);
+    this.cricket = this._bed(this.buf.crickets, [['highpass', 3000]], false, 1, false, false);
     this.steam = this._bed(this.buf.white, [['bandpass', 2600, 0.8]], true);
     // the piano and the train get buses whose tone and direction change with where you are
     this.piano = this._bus(true);
@@ -79,13 +122,13 @@ export class Ambience {
     this.birds = this._bus(false);
     this.oldHollow = this._bus(true);
     this.oldTimers = { chime:4, creak:7, hum:2, giggle:13 };
-    this.forestLeaves=this._bed(this.buf.pink,[['highpass',500],['lowpass',1800]],true);
+    this.forestLeaves=this._bed(recordings.forest || this.buf.pink,[['highpass',500],['lowpass',1800]],true, 0.5, !!recordings.forest);
     this.forestOwl=this._bus(true);this.nextForestOwl=8;this.forestOwlIndex=0;
-    this.waterfall=this._bed(this.buf.pink,[['highpass',250],['lowpass',2200]],true);
+    this.waterfall=this._bed(recordings.waterfall || this.buf.pink,[['highpass',250],['lowpass',1200]],true, 0.5, !!recordings.waterfall);
     this.meadowLife=this._bus(true);this.nextDuck=9;this.nextMeadowBird=5;
     this.crystalChimes=this._bus(true);this.nextCrystalChime=5;
-    this.hillWind=this._bed(this.buf.pink,[['highpass',180],['lowpass',1500]],true);
-    this.balloonAir=this._bed(this.buf.pink,[['lowpass',1100]],true);
+    this.hillWind=this._bed(recordings.wind || this.buf.pink,[['highpass',180],['lowpass',1500]],true, 0.5, !!recordings.wind);
+    this.balloonAir=this._bed(recordings.wind || this.buf.pink,[['lowpass',1100]],true, 0.5, !!recordings.wind);
     this.campFire=this._bus(true);this.campOwl=this._bus(true);this.nextCampCrackle=0;this.nextCampOwl=12;
     this.nextBird = 0;
     this.nextOwl = 3;
@@ -96,21 +139,30 @@ export class Ambience {
     this.lastTrain = null;
   }
 
-  _bed(buffer, filters, panned = false) {
+  _bed(buffer, filters, panned = false, level = 0.5, recorded = false, ceiling = true) {
     const ctx = this.ctx, src = ctx.createBufferSource(), g = ctx.createGain();
     src.buffer = buffer;
     src.loop = true;
     src.loopStart = 0;
     src.loopEnd = buffer.duration;
-    let node = src;
-    for (const [type, f, q] of filters) {
+    let node = src, lp = null;
+    const tone = recorded ? [] : filters;
+    for (const [type, f, q] of tone) {
       const flt = ctx.createBiquadFilter();
       flt.type = type;
       flt.frequency.value = f;
       if (q) flt.Q.value = q;
       node.connect(flt);
       node = flt;
+      if (type === 'lowpass') lp = flt;
     }
+    if (ceiling) for (let i = 0; i < 4; i++) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass'; filter.frequency.value = 3500; filter.Q.value = Math.SQRT1_2;
+      node.connect(filter); node = filter;
+    }
+    const trim = ctx.createGain(); trim.gain.value = level;
+    node.connect(trim); node = trim;
     g.gain.value = 0;
     node.connect(g);
     let pan = null;
@@ -118,8 +170,8 @@ export class Ambience {
       pan = ctx.createStereoPanner();
       g.connect(pan).connect(this.out);
     } else g.connect(this.out);
-    src.start(0, Math.random() * buffer.duration);
-    return { g, pan };
+    src.start(0, ceiling ? ((this.t0 % buffer.duration) + buffer.duration) % buffer.duration : Math.random() * buffer.duration);
+    return { g, pan, lp };
   }
 
   _bus(panned) {
@@ -153,9 +205,10 @@ export class Ambience {
     set(this.sea.g.gain,coast*(0.11+0.025*Math.sin((when+this.t0)*0.18)));set(this.sea.pan.pan,this._panTo(s,coastX(s.z)-10,s.z));
     set(this.seaBreeze.g.gain,coast*0.025);set(this.seaBreeze.pan.pan,this._panTo(s,coastX(s.z),s.z));
 
-    // river: from its nearest bank, louder closer
-    const rd = Math.abs(s.z - s.riverZ);
-    set(this.river.g.gain, 0.5 * near(rd, 10, 130) * roofed);
+    // The walkable bank is about 15 metres from the river centre.
+    const rd = Math.max(0, Math.abs(s.z - s.riverZ) - 15);
+    set(this.river.g.gain, 0.15 * near(rd, 0, 15) * Math.pow(10, 3 * waterMotion(when + this.t0, 1) / 20) * roofed);
+    if (this.river.lp) set(this.river.lp.frequency, 900 + 130 * waterMotion(when + this.t0, 2));
     set(this.river.pan.pan, this._panTo(s, s.x, s.riverZ));
     // rain, crickets
     set(this.rain.g.gain, 0.32 * s.rain * (indoors ? 0.45 : 1));
@@ -208,8 +261,9 @@ export class Ambience {
     set(this.campFire.g.gain,campGain*0.18,0.8);set(this.campFire.pan.pan,this._panTo(s,CAMPING.x,CAMPING.z));set(this.campOwl.g.gain,campGain,0.8);set(this.campOwl.pan.pan,this._panTo(s,CAMPING.x+8,CAMPING.z+1));
     this.nextCampCrackle-=dt;if(this.nextCampCrackle<=0){this.nextCampCrackle=1.7;if(campGain>0.01)this._burst(when,0.22,'lowpass',650,0.035,this.campFire.g);}
     this.nextCampOwl-=dt;if(this.nextCampOwl<=0){this.nextCampOwl=27;if(campGain>0.01&&s.night>0.3)this._owl(when,0.045,this.campOwl.g);}
+    if(this.waterfall.lp)set(this.waterfall.lp.frequency,1200+180*waterMotion(when+this.t0,4));
     const meadowGain=near(Math.hypot(s.x-LAKE.x,s.z-LAKE.z),10,75)*roofed;
-    set(this.waterfall.g.gain,meadowGain*0.22,0.7);set(this.waterfall.pan.pan,this._panTo(s,-250,-23));set(this.meadowLife.g.gain,meadowGain*0.3,0.7);set(this.meadowLife.pan.pan,this._panTo(s,LAKE.x,LAKE.z));
+    set(this.waterfall.g.gain,meadowGain*0.22*Math.pow(10,3*waterMotion(when+this.t0,3)/20),0.15);set(this.waterfall.pan.pan,this._panTo(s,-250,-23));set(this.meadowLife.g.gain,meadowGain*0.3,0.7);set(this.meadowLife.pan.pan,this._panTo(s,LAKE.x,LAKE.z));
     this.nextDuck-=dt;this.nextMeadowBird-=dt;
     if(this.nextDuck<=0){this.nextDuck=21;if(meadowGain>0.01)for(let i=0;i<2;i++)this._tone('triangle',when+i*0.35,0.3,440,330,0.025,this.meadowLife.g,0.09);}
     if(this.nextMeadowBird<=0){this.nextMeadowBird=14;if(meadowGain>0.01&&s.day>0.3)this._tone('sine',when,0.45,2400,3100,0.035,this.meadowLife.g,0.1);}
@@ -344,7 +398,7 @@ export class Ambience {
     set(this.train.g.gain, g);
     set(this.train.lp.frequency, 1200 + 8000 * near(d, 20, 300));
     set(this.train.pan.pan, this._panTo(s, t.x, t.z));
-    set(this.steam.g.gain, t.state === 'stopped' ? 0.05 * g : 0.025 * g);
+    set(this.steam.g.gain, t.state === 'stopped' ? 0.18 * g : 0.04 * g);
     set(this.steam.pan.pan, this._panTo(s, t.x, t.z));
     // chuffs: faster as the train speeds up
     this.nextChuff -= dt * clamp(t.v * 0.55, 0, 6.5);

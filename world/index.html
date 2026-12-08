@@ -283,7 +283,14 @@
   </details>
 </aside>
 
-<script type="module" src="src/main.js"></script>
+<script type="module">
+// Phones run out of memory (~900 MB of textures) and the browser reloads the page: warn first.
+const phone=matchMedia('(pointer: coarse)').matches&&Math.min(screen.width,screen.height)<900;
+if(!phone)import('./src/main.js');
+else{const d=document.createElement('div');d.id='pcNote';d.style.cssText='position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:32px;background:#1d1a16;color:#f3ead8;font:18px/1.5 Georgia,serif;text-align:center';
+d.innerHTML='<div style="font-size:28px">SP Creek is made for PC</div><div>Please open this page on a Windows computer.<br>Phones do not have enough memory for this world yet.</div><button style="margin-top:10px;padding:10px 22px;font:16px Georgia,serif;border:1px solid #f3ead8;background:none;color:#f3ead8;border-radius:6px">Try anyway</button>';
+d.querySelector('button').onclick=()=>{d.remove();import('./src/main.js');};document.body.append(d);}
+</script>
 </body>
 </html>
 

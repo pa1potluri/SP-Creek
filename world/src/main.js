@@ -2,6 +2,7 @@ import {setupAdventureLayout} from './adventure-layout.js';
 import {setupLayoutV2} from './layout-v2.js';
 import {setDreamyAnime} from './dreamy-anime.js';
 import {setupAdventureFlow} from './adventure-flow.js';
+import {buildKidsTalk} from './play/kids-talk.js';
 import {updateStarVisibility} from './characters.js';
 import * as THREE from 'three';
 import {setupKidsUI} from './kids-ui.js';
@@ -1164,6 +1165,7 @@ function step(dt) {
   cafe.update(motionDt, time, [game.active ? game.pos : null, camera.position], world.lanternLevel);
   tickCharacters(time);
   window.__app?.adventureFlow?.update();
+  window.__app?.kidsTalk?.update(time,{cinematic});
   updateStarVisibility();
   // Gameplay uses the player's avatar; cinematic rides keep their existing pair.
   if(game.balloon)for(const rider of life.balloonRiders||[])rider.g.visible=false;
@@ -1265,6 +1267,7 @@ setupExploreUI(window.__app);
 window.__app.fairDay=fairDay;
 const beforeAnimeBuild=world.onBuildingsChanged;world.onBuildingsChanged=()=>{beforeAnimeBuild?.();setDreamyAnime(scene,styleKey==='anime');};
 window.__app.adventureFlow=setupAdventureFlow(window.__app);
+window.__app.kidsTalk=buildKidsTalk(window.__app);
 setupKidsUI(window.__app);
 setupLayoutV2(window.__app);
 setupAdventureLayout(window.__app);
